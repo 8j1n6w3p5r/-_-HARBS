@@ -439,7 +439,7 @@ task.spawn(function()
         local ok, list = pcall(function()
             local url = WEB_URL .. "/events?room=" .. game.JobId
                 .. "&after=" .. string.format("%.0f", lastId)
-                .. "&ver=" .. VERSION
+                .. "&ver=" .. VERSION .. "&mode=reignited"
             if SHARE_STATUS then
                 url = url .. "&user=" .. game:GetService("Players").LocalPlayer.Name
                     .. "&door=" .. latestRoom.Value
