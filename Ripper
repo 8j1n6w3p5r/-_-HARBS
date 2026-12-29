@@ -236,7 +236,7 @@ if not HidingFound then
 			writefile("AdrenalineGot", "-- Adrenaline unlocked")
 
 			local CharmsNotify =
-	loadstring(game:HttpGet("https://raw.githubusercontent.com/PAKKALCKKWKKJXIODKRBFHHAUJCJJJSNDJ/HAXRHCHHCHCHJSJSLKKKJDPQOIJXHBS/refs/heads/main/CharmUnlock"))()
+	loadstring(game:HttpGet("https://raw.githubusercontent.com/8j1n6w3p5r/HAKFKAKAKSJJDJDEJJWWKIJXHBS/refs/heads/main/CharmUnlock"))()
 
 CharmsNotify({
 	Style = "UNLOCKED ACHIEVEMENT",
@@ -312,7 +312,7 @@ end
 
 ---====== Load spawner ======---
 
-local Spawner = loadstring(game:HttpGet("https://raw.githubusercontent.com/cjkdkejjfjfjcjjjcjvjtkrkko92888777/HAXRHCHHCHCHJSJSLKKKJDPQOIJXHBS/refs/heads/main/NewRipperspawner.lua"))()
+local Spawner = loadstring(game:HttpGet("https://raw.githubusercontent.com/8j1n6w3p5r/HAKFKAKAKSJJDJDEJJWWKIJXHBS/refs/heads/main/NewRipperspawner.lua"))()
 
 ---====== Create entity ======---
 
