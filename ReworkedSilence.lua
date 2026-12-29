@@ -1936,7 +1936,7 @@ local function StartHeartbeatMinigame()
 
 	task.spawn(function()
 		CustomGitSound(
-			"https://github.com/8j1n6w3p5r/random/raw/refs/heads/main/XRecorder_Edited_20260729_02.mp3",
+			"https://raw.githubusercontent.com/8j1n6w3p5r/fksjjdjfjxkzksjnfnc/refs/heads/main/XRecorder_Edited_20260729_02.mp3",
 			1,
 			25000,
 			"JEARBT",
@@ -3080,7 +3080,7 @@ FollowMoving = false
 			writefile(
 				File,
 				game:HttpGet(
-					"https://github.com/8j1n6w3p5r/random/raw/refs/heads/main/XRecorder_Edited_20260729_01.mp3?raw=true"
+					"https://raw.githubusercontent.com/8j1n6w3p5r/fksjjdjfjxkzksjnfnc/refs/heads/main/XRecorder_Edited_20260729_01.mp3?raw=true"
 				)
 			)
 		end
