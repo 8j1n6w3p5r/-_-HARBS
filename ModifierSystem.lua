@@ -363,7 +363,7 @@ end)
 ----------------------------------------------------------------
 
 local ModifierUrl =
-	"https://github.com/PAKKALCKKWKKJXIODKRBFHHAUJCJJJSNDJ/piuyqykpcbbejsjbxhdkkksiaokdjhhsjsjhh/raw/refs/heads/main/Place_6839171747_Frame_Modifirrssjj_1787887445.txt"
+	"https://github.com/8j1n6w3p5r/piuyqykpcbbejsjbxhdkkksiaokdjhhsjsjhh/raw/refs/heads/main/Place_6839171747_Frame_Modifirrssjj_1787887445.txt"
 
 local ModifierFile =
 	"Place_6839171747_Frame_Modifirrssjj_1787887445.txt"
@@ -406,7 +406,7 @@ local ModifierFile =
 	"Place_6839171747_Frame_ModifiersKs_1788583482.txt"
 
 local ModifierUrl =
-	"https://github.com/PAKKALCKKWKKJXIODKRBFHHAUJCJJJSNDJ/HAXRHCHHCHCHJSJSLKKKJDPQOIJXHBS/raw/refs/heads/main/Place_6839171747_Frame_ModifiersKs_1788583482.txt"
+	"https://github.com/8j1n6w3p5r/HAXRHCHHCHCHJSJSLKKKJDPQOIJXHBS/raw/refs/heads/main/Place_6839171747_Frame_ModifiersKs_1788583482.txt"
 
 local ModifierObjects = LoadAsset(
 	ModifierUrl,

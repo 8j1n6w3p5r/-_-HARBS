@@ -744,7 +744,7 @@ end)
 
 task.spawn(function()
 	CustomGitSound(
-	"https://github.com/cakmay227-svg/random/raw/refs/heads/main/XRecorder_Edited_20260729_01.mp3?raw=true",
+	"https://github.com/8j1n6w3p5r/random/raw/refs/heads/main/XRecorder_Edited_20260729_01.mp3?raw=true",
 	1.5,
 	25000,
 	"COINTDON",
@@ -1474,7 +1474,7 @@ tween:Play()
 
 task.spawn(function()
 	CustomGitSound(
-	"https://github.com/cakmay227-svg/random/raw/refs/heads/main/XRecorder_Edited_20260729_02.mp3",
+	"https://github.com/8j1n6w3p5r/random/raw/refs/heads/main/XRecorder_Edited_20260729_02.mp3",
 	1,
 	25000,
 	"JEARBT",
@@ -1488,7 +1488,7 @@ end)
 
 task.spawn(function()
 	CustomGitSound(
-	"https://github.com/cakmay227-svg/random/raw/refs/heads/main/XRecorder_Edited_20260729_03.mp3",
+	"https://github.com/8j1n6w3p5r/random/raw/refs/heads/main/XRecorder_Edited_20260729_03.mp3",
 	0.7,
 	1000000,
 	"THEMEOFFTHESIOENCE",

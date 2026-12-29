@@ -700,7 +700,7 @@ for _, v in ipairs(wardrobe:GetDescendants()) do
 			enterSound.RollOffMaxDistance = 30  
 			enterSound.Volume = 0.7  
 			enterSound.SoundId = GetGitSound(  
-				"https://github.com/cakmay227-svg/random/raw/refs/heads/main/openCloset%20new.mp3.oga.mp3?raw=true",  
+				"https://github.com/8j1n6w3p5r/random/raw/refs/heads/main/openCloset%20new.mp3.oga.mp3?raw=true",  
 				"jcjiejbhcus",   
 				workspace  
 			).SoundId  
@@ -713,7 +713,7 @@ for _, v in ipairs(wardrobe:GetDescendants()) do
 			exitSound.RollOffMaxDistance = 30  
 			exitSound.Volume = 0.7  
 			exitSound.SoundId = GetGitSound(  
-				"https://github.com/cakmay227-svg/random/raw/refs/heads/main/closeCloset%20new.mp3.oga.mp3?raw=true",  
+				"https://github.com/8j1n6w3p5r/random/raw/refs/heads/main/closeCloset%20new.mp3.oga.mp3?raw=true",  
 				"kckjjebbcrd",   
 				workspace  
 			).SoundId  

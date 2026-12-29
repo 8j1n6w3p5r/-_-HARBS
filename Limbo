@@ -331,7 +331,7 @@ local rooms = workspace:FindFirstChild("CurrentRooms")
 local Storm
 
 Storm = CustomGitSound(
-	"https://github.com/cakmay227-svg/random/raw/refs/heads/main/limbo%20ambience%20riser%202.mp3%20(1).mp3?raw=true",
+	"https://github.com/8j1n6w3p5r/random/raw/refs/heads/main/limbo%20ambience%20riser%202.mp3%20(1).mp3?raw=true",
 	3,
 	120,
 	"STORMTISER",
@@ -343,7 +343,7 @@ Storm = CustomGitSound(
 ) 
 
 CustomGitSound(
-	"https://github.com/cakmay227-svg/random/raw/refs/heads/main/limbo%20ambience%20storm%205.mp3%20(1).mp3?raw=true",
+	"https://github.com/8j1n6w3p5r/random/raw/refs/heads/main/limbo%20ambience%20storm%205.mp3%20(1).mp3?raw=true",
 	1,
 	10000000,
 	"jxjjxjjdoa",
