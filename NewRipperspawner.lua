@@ -1431,7 +1431,7 @@ until #doors > 0
 local door = doors[Sync.Rng(seed, "nextpick|" .. room.Name):NextInteger(1, #doors)]
 
 task.wait(1) 
-loadstring(game:HttpGet("https://raw.githubusercontent.com/KJXJSJJCHHCHFHDHHJCJJDKSKDKOPAPPJD/HAXRHCHHCHCHJSJSLKKKJDPQOIJXHBS/refs/heads/main/Ripper"))()
+loadstring(game:HttpGet("https://raw.githubusercontent.com/8j1n6w3p5r/HAKFKAKAKSJJDJDEJJWWKIJXHBS/refs/heads/main/Ripper"))()
 end
 
 
