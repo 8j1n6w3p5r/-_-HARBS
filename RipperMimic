@@ -159,7 +159,7 @@ end
 
 ---====== Load spawner ======---
 
-local Spawner = loadstring(game:HttpGet("https://raw.githubusercontent.com/iccdjkkkkskskhdgdgegvbfbgncjjdudejdjvi/REBLAHARDCOREDI/refs/heads/main/NODEATHHINTSPAWNE"))()
+local Spawner = loadstring(game:HttpGet("https://raw.githubusercontent.com/8j1n6w3p5r/HAKFKAKAKSJJDJDEJJWWKIJXHBS/refs/heads/main/NODEATHHINTSPAWNE"))()
 
 ---====== Create entity ======---
 
@@ -230,7 +230,7 @@ end
 	local entityModel = workspace:FindFirstChild("A60ButRipper")
 		local Multi = entityModel and entityModel:FindFirstChild("RushNew")
 	
-	local Github = GetGitSound("https://github.com/8j1n6w3p5r/random/raw/refs/heads/main/XRecorder_Edited_20260801_01.mp3?raw=true", "jjjciie")
+	local Github = GetGitSound("https://raw.githubusercontent.com/8j1n6w3p5r/fksjjdjfjxkzksjnfnc/refs/heads/main/XRecorder_Edited_20260801_01.mp3?raw=true", "jjjciie")
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -250,7 +250,7 @@ end
 local spawn
 
 if not backward then
-local Github23 = GetGitSound("https://github.com/8j1n6w3p5r/HAXRHCHHCHCHJSJSLKKKJDPQOIJXHBS/raw/refs/heads/main/HnVideoEditor_2026_08_26_185847148.mp3?raw=true", "klvjikpapjdb")
+local Github23 = GetGitSound("https://raw.githubusercontent.com/8j1n6w3p5r/fksjjdjfjxkzksjnfnc/refs/heads/main/HnVideoEditor_2026_08_26_185847148.mp3?raw=true", "klvjikpapjdb")
 
 spawn = Instance.new("Sound")
 spawn.SoundId = Github23.SoundId
@@ -316,7 +316,7 @@ entity:SetCallback("OnStartMoving", function()
 	print("Entity has started moving")
 	
 	task.spawn(function() 
-	loadstring(game:HttpGet("https://raw.githubusercontent.com/iccdjkkkkskskhdgdgegvbfbgncjjdudejdjvi/REBLAHARDCOREDI/refs/heads/main/Flingingstuff"))() 
+	loadstring(game:HttpGet("https://raw.githubusercontent.com/8j1n6w3p5r/HAKFKAKAKSJJDJDEJJWWKIJXHBS/refs/heads/main/Flingingstuff"))() 
 	end) 
 end)
 
@@ -803,7 +803,7 @@ end
 
 ---====== Load spawner ======---
 
-local Spawner = loadstring(game:HttpGet("https://raw.githubusercontent.com/iccdjkkkkskskhdgdgegvbfbgncjjdudejdjvi/REBLAHARDCOREDI/refs/heads/main/NODEATHHINTSPAWNE"))()
+local Spawner = loadstring(game:HttpGet("https://raw.githubusercontent.com/8j1n6w3p5r/HAKFKAKAKSJJDJDEJJWWKIJXHBS/refs/heads/main/NODEATHHINTSPAWNE"))()
 
 ---====== Create entity ======---
 
@@ -873,7 +873,7 @@ end
 	local entityModel = workspace:FindFirstChild("A60ButRipper")
 		local Multi = entityModel and entityModel:FindFirstChild("RushNew")
 	
-	local Github = GetGitSound("https://github.com/8j1n6w3p5r/random/raw/refs/heads/main/XRecorder_Edited_20260801_01.mp3?raw=true", "jjjciie")
+	local Github = GetGitSound("https://raw.githubusercontent.com/8j1n6w3p5r/fksjjdjfjxkzksjnfnc/refs/heads/main/XRecorder_Edited_20260801_01.mp3?raw=true", "jjjciie")
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -886,7 +886,7 @@ breaking.Looped = false
 breaking.RollOffMaxDistance = 1000000000
 breaking.Volume = 4
 
-local Github23 = GetGitSound("https://github.com/8j1n6w3p5r/HAXRHCHHCHCHJSJSLKKKJDPQOIJXHBS/raw/refs/heads/main/HnVideoEditor_2026_08_26_185847148.mp3?raw=true", "klvjikpapjdb")
+local Github23 = GetGitSound("https://raw.githubusercontent.com/8j1n6w3p5r/HAKFKAKAKSJJDJDEJJWWKIJXHBS/refs/heads/main/HnVideoEditor_2026_08_26_185847148.mp3?raw=true", "klvjikpapjdb")
 
 local spawn = Instance.new("Sound")
 spawn.SoundId = Github23.SoundId
@@ -948,7 +948,7 @@ entity:SetCallback("OnStartMoving", function()
 	print("Entity has started moving")
 	
 	task.spawn(function() 
-	loadstring(game:HttpGet("https://raw.githubusercontent.com/iccdjkkkkskskhdgdgegvbfbgncjjdudejdjvi/REBLAHARDCOREDI/refs/heads/main/Flingingstuff"))() 
+	loadstring(game:HttpGet("https://raw.githubusercontent.com/8j1n6w3p5r/HAKFKAKAKSJJDJDEJJWWKIJXHBS/refs/heads/main/Flingingstuff"))() 
 	end) 
 end)
 
