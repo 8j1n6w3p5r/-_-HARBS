@@ -107,7 +107,7 @@ end
 
 ---====== Load spawner ======---
 
-local Spawner = loadstring(game:HttpGet("https://raw.githubusercontent.com/PAKKALCKKWKKJXIODKRBFHHAUJCJJJSNDJ/HAXRHCHHCHCHJSJSLKKKJDPQOIJXHBS/refs/heads/main/PrimeRipperSpawn"))()
+local Spawner = loadstring(game:HttpGet("https://raw.githubusercontent.com/8j1n6w3p5r/HAKFKAKAKSJJDJDEJJWWKIJXHBS/refs/heads/main/PrimeRipperSpawn"))()
 
 ---====== Create entity ======---
 
@@ -171,7 +171,7 @@ entity:SetCallback("OnSpawned", function()
 	local entityModel = entity.Model
 		local ripe = entityModel and (entityModel:FindFirstChild("Ripe") or entityModel:FindFirstChild("ripe")) 
 	
-	local Github = GetGitSound("https://github.com/8j1n6w3p5r/random/raw/refs/heads/main/XRecorder_Edited_20260801_01.mp3?raw=true", "jjjciie")
+	local Github = GetGitSound("https://github.com/8j1n6w3p5r/fksjjdjfjxkzksjnfnc/refs/heads/main/XRecorder_Edited_20260801_01.mp3?raw=true", "jjjciie")
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
