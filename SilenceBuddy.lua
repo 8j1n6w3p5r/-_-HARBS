@@ -1930,7 +1930,879 @@ end
 return M
 end)()
 
+---------------------------------------------------------------- SILENCE FLIGHT SHOWCASE
+local Show = (function()
+local CFG = { chance = 0.5, distance = 5, release = 0.38, hover = 0.95, orbit = 3.9,
+	back = 5.2, land = 5.95, done = 6.35, loops = 2, radius = 3.4 }
+local M = { CFG = CFG }
+local PURPLE, DEEP = Color3.fromRGB(105, 45, 170), Color3.fromRGB(14, 4, 24)
+local KINDS = { "pulse", "orb", "trail", "distort", "burst", "spin" }
+local DUR = { pulse = 0.75, orb = 0.9, trail = 0.7, distort = 0.8, burst = 0.6, spin = 0.7 }
+local SOUND = { pulse = "pulse", orb = "orb", trail = "flick",
+	distort = "ripple", burst = "burst", spin = "gather" }
+
+function M.stop(S, soft)
+	local s = S.show
+	if not s then return end
+	S.show = nil
+	for _, e in ipairs(s.emitters) do e.Enabled = false end
+	for _, tr in ipairs(s.trails) do tr.Enabled = false end
+	s.light.Enabled = false
+	s.folder:Destroy()
+	for _, a in ipairs(s.items) do
+		if soft then Debris:AddItem(a, 1) else a:Destroy() end
+	end
+end
+
+function M.start(S)
+	M.stop(S)
+	local R, k, core = S.radius, S.k, S.buddy.core
+	local folder = Instance.new("Folder")
+	folder.Name = "BuddyShowFX"
+	folder.Parent = workspace
+	local s = { folder = folder, items = {}, emitters = {}, trails = {}, casts = {}, dots = {},
+		start = S.out and S.out.ball or S.raised, theta = 0, seed = rng:NextNumber(0, 100),
+		dir = rng:NextNumber() < 0.5 and 1 or -1, frac = 1, bank = Vector2.zero }
+	S.show = s
+
+	local function att(pos)
+		local a = Instance.new("Attachment")
+		a.Position = pos or V3()
+		a.Parent = core
+		table.insert(s.items, a)
+		return a
+	end
+	local center = att()
+	local function particles(color, size, speed, life, tex, glow)
+		local e = emitter(center, { Texture = tex, Color = ColorSequence.new(color),
+			Size = seq(0, size, 0), Transparency = seq(1, 0.15, 1), Rate = 0,
+			Lifetime = NumberRange.new(life * 0.6, life), Speed = NumberRange.new(speed * 0.4, speed),
+			SpreadAngle = Vector2.new(180, 180), Drag = 3, RotSpeed = NumberRange.new(-90, 90),
+			LightInfluence = 0, LightEmission = glow })
+		table.insert(s.emitters, e)
+		return e
+	end
+	s.smoke = particles(DEEP, R * 0.9, 2, 0.8, SMOKE, 0)
+	s.spark = particles(PURPLE, 0.18 * k, 7, 0.55, SPARK, 0.5)
+
+	for _, x in ipairs({ -0.55, 0.55 }) do
+		local a0, a1 = att(V3(x * R, 0.18 * R, 0.3 * R)), att(V3(x * R, -0.18 * R, 0.3 * R))
+		local tr = Instance.new("Trail")
+		tr.Attachment0, tr.Attachment1 = a0, a1
+		tr.Color = ColorSequence.new(PURPLE, DEEP)
+		tr.Transparency = NumberSequence.new(0.2, 1)
+		tr.WidthScale = NumberSequence.new(1, 0)
+		tr.Lifetime, tr.FaceCamera, tr.LightInfluence, tr.Enabled = 0.4, true, 0, false
+		tr.Parent = core
+		table.insert(s.trails, tr)
+		table.insert(s.items, tr)
+	end
+
+	local light = Instance.new("PointLight")
+	light.Color, light.Brightness, light.Range = PURPLE, 0, 7 * k
+	light.Parent = center
+	s.light = light
+
+	s.ring = newRing(folder, 24, PURPLE)
+	for i = 1, 6 do
+		local d = newPart(folder, V3(0.05, 0.05, 0.05), PURPLE, Enum.Material.Neon)
+		d.Shape, d.Anchored, d.Transparency = Enum.PartType.Ball, true, 1
+		s.dots[i] = d
+	end
+	s.aura = newPart(folder, V3(1, 1, 1) * R * 2.4, PURPLE, Enum.Material.ForceField)
+	s.aura.Shape, s.aura.Anchored, s.aura.Transparency = Enum.PartType.Ball, true, 1
+
+	local bag, at = table.clone(KINDS), CFG.hover + 0.15
+	while #bag > 0 do
+		local kind = table.remove(bag, rng:NextInteger(1, #bag))
+		if at + DUR[kind] > CFG.orbit then break end
+		table.insert(s.casts, { kind = kind, at = at })
+		at += DUR[kind] + rng:NextNumber(0.1, 0.35)
+		if rng:NextNumber() < 0.2 then at += 0.35 end
+	end
+	playSound(core, "gather")
+end
+
+function M.pose(S, t, dt, torso, raised, headPos, face)
+	local s, k, R = S.show, S.k, S.radius
+	if not s then return raised, face, 1, raised end
+	local core, root = S.buddy.core, S.rig.root.CFrame
+	local fwd = raised + V3(0, 0.1, -1.4) * k
+	local hoverAt = V3(0, headPos.Y - 0.2, -CFG.distance)
+	local ball, handBall, weight, spin = raised, raised, 0, CF()
+
+	if t < CFG.release then -- vung tay
+		local u = t / CFG.release
+		local start = torso:PointToWorldSpace(s.start)
+		local back = raised + V3(0, -0.35, 0.5) * k
+		if u < 0.45 then
+			ball = start:Lerp(back, smooth(u / 0.45))
+		else
+			ball = back:Lerp(fwd, ((u - 0.45) / 0.55) ^ 2)
+		end
+		handBall, weight = ball, 1
+	elseif t < CFG.hover then -- phóng ra trước
+		local u = (t - CFG.release) / (CFG.hover - CFG.release)
+		local e = 1 - (1 - u) ^ 2
+		ball = fwd:Lerp(hoverAt, e) + V3(0, sin(pi * e) * 0.8, 0)
+		spin = ANG(-2 * pi * e, 0, sin(pi * u) * 0.5)
+		handBall = fwd + V3(0, -0.35, -0.15) * k * smooth((t - CFG.release) / 0.25)
+		weight = 1 - smooth((t - 0.65) / 0.45)
+	elseif t < CFG.orbit then -- lượn kiểu Silence
+		local amp = smooth((t - CFG.hover) / 0.5)
+		s.theta += dt * (2.4 + noise(t * 0.9, s.seed) * 2.2) * s.dir
+		local th = s.theta
+		ball = hoverAt + V3(sin(th) * (1.3 + noise(t * 0.7, s.seed + 3) * 0.8),
+			sin(th * 1.63) * 0.45 + noise(t * 1.3, s.seed + 7) * 0.5,
+			cos(th * 0.87) * 0.7) * amp
+	elseif t < CFG.back then -- bay vòng quanh người chơi
+		s.from = s.from or s.last or hoverAt
+		local u = (t - CFG.orbit) / (CFG.back - CFG.orbit)
+		local e = 0.5 - 0.5 * cos(pi * u)
+		local a = lerp(math.atan2(s.from.X, -s.from.Z), s.dir * 2 * pi * CFG.loops, e)
+		local mix = smooth(u / 0.25)
+		local r = lerp(math.sqrt(s.from.X ^ 2 + s.from.Z ^ 2), CFG.radius + sin(e * 9) * 0.8, mix)
+		local y = lerp(s.from.Y, headPos.Y - 0.2 + sin(e * 11), mix)
+		ball = V3(sin(a) * r, y, -cos(a) * r)
+	else -- về tay
+		s.exit = s.exit or s.last or hoverAt
+		local u = clamp((t - CFG.back) / (CFG.land - CFG.back), 0, 1)
+		local w, m = smooth(u), 1 - smooth(u)
+		local c1 = s.exit + V3(s.dir * 2.5, 0.8, 0)
+		local c2 = raised + V3(0, 0.9, -2)
+		ball = s.exit * m ^ 3 + c1 * (3 * m * m * w) + c2 * (3 * m * w * w) + raised * w ^ 3
+		handBall = raised:Lerp(ball, smooth((u - 0.5) / 0.5))
+		weight = smooth((t - CFG.back) / 0.55)
+		if t >= CFG.land then
+			local v = clamp((t - CFG.land) / (CFG.done - CFG.land), 0, 1)
+			ball = raised + V3(0, -0.18 * k, 0) * sin(v * 2 * pi) * math.exp(-3 * v)
+			handBall = ball
+		end
+	end
+	s.last = ball
+
+	local cast, q
+	for _, c in ipairs(s.casts) do
+		local p = (t - c.at) / DUR[c.kind]
+		if p >= 0 and p < 1 then cast, q = c, p end
+	end
+	if cast and cast.kind == "trail" then -- lướt nhanh rồi về chỗ cũ
+		ball += V3(sin(q * 4 * pi) * 1.1, sin(q * 6 * pi) * 0.35, 0) * sin(q * pi)
+	end
+
+	-- không cho chui vào tường
+	local origin = root:PointToWorldSpace(headPos)
+	if t >= CFG.release and t < CFG.land - 0.25 then
+		local d = root:PointToWorldSpace(ball) - origin
+		local frac = 1
+		if d.Magnitude > 0.1 then
+			local params = RaycastParams.new()
+			params.FilterType = Enum.RaycastFilterType.Exclude
+			params.FilterDescendantsInstances = { S.rig.char, S.buddy.model }
+			params.RespectCanCollide = true
+			local hit = workspace:Spherecast(origin, R * 0.7, d, params)
+			if hit then frac = hit.Distance / d.Magnitude end
+		end
+		s.frac = frac < s.frac and frac or damp(s.frac, frac, 6, dt)
+		ball = headPos:Lerp(ball, s.frac)
+	end
+
+	-- nghiêng theo hướng bay
+	local vel = face:VectorToObjectSpace((ball - (s.prev or ball)) / math.max(dt, 1e-3))
+	s.prev = ball
+	s.bank = s.bank:Lerp(Vector2.new(clamp(vel.Z * 0.03, -0.5, 0.5),
+		clamp(-vel.X * 0.035, -0.6, 0.6)), 1 - math.exp(-10 * dt))
+	local lean = 1 - smooth((t - CFG.back) / (CFG.land - CFG.back))
+
+	-- hiệu ứng phép
+	local center = root:PointToWorldSpace(ball)
+	for _, d in ipairs(s.dots) do d.Transparency = 1 end
+	s.aura.Transparency = 1
+	local ringOn = false
+	s.light.Brightness = 0
+
+	if cast then
+		local kind, fade = cast.kind, sin(q * pi)
+		s.light.Brightness = 0.8 * fade
+		if not cast.played then
+			cast.played = true
+			playSound(core, SOUND[kind])
+			if kind == "burst" then s.spark:Emit(30); s.smoke:Emit(14) end
+		end
+		if kind == "pulse" then
+			if q < 0.4 then
+				local r = R * 2.6 * (1 - q / 0.4) + R
+				for i, d in ipairs(s.dots) do
+					local a = i / 6 * 2 * pi + q * 6
+					d.Size = V3(1, 1, 1) * 0.09 * k
+					d.CFrame = CF(center + root:VectorToWorldSpace(V3(cos(a), sin(a), 0)) * r)
+					d.Transparency = 0.2
+				end
+			else
+				local w = (q - 0.4) / 0.6
+				ringOn = true
+				drawRing(s.ring, CFrame.lookAt(center, origin), R * (1 + 2 * (1 - (1 - w) ^ 3)),
+					0.09 * k * (1 - w) + 0.01, 0.2 + 0.8 * w, t)
+				if not cast.boom then cast.boom = true; s.spark:Emit(14) end
+			end
+		elseif kind == "orb" then
+			for i = 1, 3 do
+				local a, d = q * 9 + i * 2 * pi / 3, s.dots[i]
+				d.Size = V3(1, 1, 1) * R * 0.35 * fade
+				d.CFrame = CF(center + root:VectorToWorldSpace(V3(cos(a), sin(a * 0.5 + i) * 0.5, sin(a))) * R * 1.7)
+				d.Transparency = 0.15 + 0.6 * smooth((q - 0.6) / 0.4)
+			end
+			if q > 0.8 and not cast.boom then cast.boom = true; s.smoke:Emit(12) end
+		elseif kind == "distort" then
+			s.aura.CFrame = CF(center) * ANG(t * 3, t * 4, 0)
+			s.aura.Size = V3(1, 1, 1) * R * (2.4 + noise(t * 12, s.seed) * 0.9)
+			s.aura.Transparency = 1 - 0.7 * fade
+		elseif kind == "spin" then
+			spin = ANG(0, 4 * pi * smooth(q), 0)
+			ringOn = true
+			drawRing(s.ring, CF(center) * ANG(pi / 2, 0, 0), R * 1.5, 0.05 * k, 1 - 0.7 * fade, q * 12)
+		end
+	end
+	if s.ringOn and not ringOn then drawRing(s.ring, CF(center), R, 0.01, 1, 0) end
+	s.ringOn = ringOn
+
+	local fast = (t >= CFG.release and t < CFG.hover) or (t >= CFG.orbit and t < CFG.land)
+	for _, tr in ipairs(s.trails) do
+		tr.Enabled = fast or (cast ~= nil and (cast.kind == "trail" or cast.kind == "spin"))
+	end
+	s.smoke.Rate = fast and 16 or (cast and cast.kind == "distort" and 12 or 0)
+	s.spark.Rate = cast and cast.kind == "distort" and 22 or 0
+
+	if t >= CFG.release and not s.released then
+		s.released = true
+		playSound(core, "flick"); s.spark:Emit(18); s.smoke:Emit(8)
+	end
+	if t >= CFG.orbit and not s.rushed then
+		s.rushed = true
+		loopOn(S, "fly"); s.spark:Emit(16)
+	end
+	if t >= CFG.land and not s.landed then
+		s.landed = true
+		loopOff(S, "fly", 0.25); playSound(core, "land"); s.spark:Emit(20)
+	end
+
+	return ball, face * ANG(s.bank.X * lean, 0, s.bank.Y * lean) * spin, weight, handBall
+end
+
+return M
+end)()
+
+---------------------------------------------------------------- CINEMATIC BATTLE
+local Battle = (function()
+local CFG = { minTime = 6, maxTime = 10, scale = 2, shake = 1,
+	tentacles = 3, segments = 9, near = 6, far = 13, autoWalk = true }
+local M = { CFG = CFG }
+local PALE, VIOLET = Color3.fromRGB(200, 170, 255), Color3.fromRGB(105, 45, 170)
+local LEGS = { "RightHip", "RightKnee", "LeftHip", "LeftKnee" }
+local SIDES = { "Left", "Right" }
+local UP, FLAT = V3(0, 1, 0), V3(1, 0, 1)
+local B
+
+local function rand(a, b) return rng:NextNumber(a, b) end
+local function sgn() return rng:NextNumber() < 0.5 and -1 or 1 end
+local function bez(a, c, b, u) return a:Lerp(c, u):Lerp(c:Lerp(b, u), u) end
+
+local function torsoOf(rig)
+	local j = rig.j
+	return j.Root.c0 * j.Root.obj.Transform * j.Root.c1:Inverse()
+		* j.Waist.c0 * j.Waist.obj.Transform * j.Waist.c1:Inverse()
+end
+
+-- dừng mọi điều khiển, trả lại đúng model Buddy ở kích thước gốc
+function M.take()
+	local s = B
+	if not s then return nil end
+	B = nil
+	s.conn:Disconnect()
+	for _, name in ipairs({ "BuddyBattleCam", "BuddyBattleUndo", "BuddyBattleWalk" }) do
+		RunService:UnbindFromRenderStep(name)
+	end
+	local cam = workspace.CurrentCamera
+	if cam and s.applied and cam.CFrame == s.applied then cam.CFrame = s.orig end
+	for name, joint in pairs(s.legs) do
+		if s.legLast[name] and joint.Parent then joint.Transform = CF() end
+	end
+	if s.big then s.buddy.model:ScaleTo(s.base) end
+	for _, p in ipairs(s.buddy.pupils) do p.part.Color = Color3.fromRGB(235, 235, 235) end
+	for _, o in ipairs(s.items) do o:Destroy() end
+	s.buddy.trail.Enabled = false
+	s.buddy.model.Parent = workspace
+	s.folder:Destroy()
+	return s.buddy, s.last
+end
+
+function M.active() return B ~= nil end
+
+function M.stop()
+	local rig = B and B.S.rig
+	local buddy, pose = M.take()
+	if not buddy then return end
+	buddy.model:Destroy()
+	for name in pairs(pose) do
+		if rig.j[name].obj.Parent then rig.j[name].obj.Transform = CF() end
+	end
+end
+
+local function update(dt)
+	local s = B
+	local S = s.S
+	local rig, k, R = S.rig, S.k, S.radius
+	local root, core, sound = rig.root, s.core, s.core
+	if not (root.Parent and core.Parent) or rig.hum.Health <= 0 then M.stop() return end
+
+	local function fail()
+		local onFail = s.onFail
+		onFail(M.take())
+	end
+	local other = rig.char:FindFirstChildOfClass("Tool")
+	if other and other ~= S.tool then fail() return end
+
+	dt = math.min(dt, 1 / 20)
+	s.t += dt
+	local t = s.t
+	local torso, rootCF = torsoOf(rig), root.CFrame
+	local look = (rootCF.LookVector * FLAT).Unit
+	local right = rootCF.RightVector
+	local size = s.big and R * CFG.scale or R
+	local flat = (s.pos - root.Position) * FLAT
+	local dist = flat.Magnitude
+	local away = dist > 0.1 and flat.Unit or look
+
+	local function fx(at, power)
+		s.anchor.CFrame = CF(at)
+		s.sparks:Emit(math.floor(8 * power))
+		s.smoke:Emit(math.floor(3 * power))
+		s.shockT, s.shockAt, s.shockSize = 0, at, power
+		s.trauma = math.min(s.trauma + 0.4 * power, 1)
+	end
+
+	local function move(goal, speed)
+		local d = goal - s.pos
+		if d.Magnitude < 0.05 then return end
+		local step = d.Unit * math.min(d.Magnitude, speed * dt)
+		if not workspace:Spherecast(s.pos, size * 0.6, step, s.rp) then
+			s.pos += step
+		elseif not workspace:Spherecast(s.pos, size * 0.6, UP * speed * dt, s.rp) then
+			s.pos += UP * speed * dt
+		end
+	end
+
+	local function knockBuddy(power)
+		local to = s.pos + away * rand(3, 5) * power + right * rand(-2, 2) + UP * rand(0.3, 1.4)
+		local hit = workspace:Spherecast(s.pos, size * 0.6, to - s.pos, s.rp)
+		if hit then to = s.pos + (to - s.pos).Unit * math.max(hit.Distance - 0.2, 0) end
+		s.knock = { from = s.pos, to = to, t = 0, dur = rand(0.4, 0.55), dir = sgn() }
+		for _, ten in ipairs(s.tens) do ten.atk = nil end
+		s.nextAttack = t + rand(0.7, 1.1)
+		playSound(sound, "burst")
+	end
+
+	---------------- đạo diễn: di chuyển Buddy
+	local spin = CF()
+	if s.phase == "intro" then
+		local u = smooth(t / 0.45)
+		s.pos = bez(s.start, s.start:Lerp(s.entry, 0.5) + UP * 1.6, s.entry, u)
+		if t >= 0.55 and not s.big then
+			s.big = true
+			s.buddy.model:ScaleTo(s.base * CFG.scale)
+			fx(s.pos, 1.3)
+			playSound(sound, "burst")
+		end
+		if t >= 1.2 then s.phase, s.fightEnd = "fight", t + s.dur end
+	elseif s.phase == "fight" then
+		if t >= s.nextGoal then
+			s.nextGoal = t + rand(0.8, 1.8)
+			s.side, s.height, s.radius = rand(-3, 3), rand(0.4, 2.6), rand(7, 9.5)
+			s.retreat = rand(0, 1) < 0.45
+		end
+		if s.knock then
+			local kn = s.knock
+			kn.t += dt
+			local u = clamp(kn.t / kn.dur, 0, 1)
+			s.pos = kn.from:Lerp(kn.to, 1 - (1 - u) ^ 3)
+			spin = ANG(-2 * pi * (1 - (1 - u) ^ 2), 0, kn.dir * sin(u * pi) * 0.8)
+			if u >= 1 then s.knock = nil end
+		else
+			local radius, speed = math.min(dist, CFG.far), 4
+			if dist > CFG.far then speed = 14
+			elseif dist < CFG.near and s.retreat then radius, speed = s.radius, 5.5 end
+			local base = root.Position + away * radius
+			move(base + right * s.side * (dist > CFG.near and 1 or 0.3)
+				+ UP * (s.height + sin(t * 2.4) * 0.3), speed)
+		end
+		if t >= s.fightEnd and not s.knock then
+			local busy = false
+			for _, ten in ipairs(s.tens) do busy = busy or ten.atk ~= nil end
+			if not busy then
+				s.phase, s.outT, s.from = "out", t, s.pos
+				s.act = nil
+				playSound(sound, "retract")
+			end
+		end
+	end
+
+	-- về tay: đích được tính lại mỗi frame nên đi theo người chơi
+	local holdRoot = torso:PointToWorldSpace(S.raised)
+	local hold = rootCF:PointToWorldSpace(holdRoot)
+	local armHold = 0
+	if s.phase == "out" then
+		local u = clamp((t - s.outT - 0.3) / 1.2, 0, 1)
+		s.pos = bez(s.from, hold + look * 3 + UP * 1.5, hold, smooth(u))
+		armHold = smooth((u - 0.35) / 0.55)
+		if u >= 0.4 and s.big then
+			s.big = false
+			s.buddy.model:ScaleTo(s.base)
+			fx(s.pos, 0.6)
+		end
+		if u >= 1 and not s.equipping then
+			s.equipping = t
+			playSound(sound, "land")
+		end
+		if s.equipping and t > s.equipping + 0.15 then
+			if not s.asked then
+				s.asked = true
+				local pack = player:FindFirstChild("Backpack")
+				if S.tool.Parent == pack then
+					rig.hum:EquipTool(S.tool) -- start() sẽ nhận lại Buddy
+					return
+				end
+				fail() return
+			elseif t > s.equipping + 0.8 then
+				fail() return
+			end
+		end
+	end
+
+	-- xoay mặt về người chơi
+	local head = root.Position + UP * 1.5
+	if (head - s.pos).Magnitude > 0.2 then
+		s.face = s.face:Lerp(CFrame.lookAt(s.pos, head).Rotation, 1 - math.exp(-9 * dt))
+	end
+	local rot = s.face * spin
+	if s.phase == "out" then
+		rot = rot:Lerp(rootCF.Rotation * torso.Rotation * CFrame.lookAt(S.raised, V3(0, S.raised.Y, 0)).Rotation,
+			armHold)
+	end
+	local coreCF = CF(s.pos) * rot
+	core.CFrame = coreCF
+
+	---------------- xúc tu
+	local function idleTip(ten)
+		local q = t * 1.6 + ten.seed
+		return coreCF:PointToWorldSpace(V3(ten.side * size * (2 + noise(q, 1) * 0.6),
+			ten.lift * size + sin(q * 1.7) * 0.5, size * 0.4 + noise(q, 4) * 0.8))
+	end
+
+	local function free()
+		local list = {}
+		for _, ten in ipairs(s.tens) do
+			if not ten.atk then table.insert(list, ten) end
+		end
+		return list
+	end
+
+	local function attack(kind, ten, delay, group)
+		ten.atk = { kind = kind, t = -delay, group = group,
+			wind = rand(0.35, 0.55), strike = rand(0.18, 0.28),
+			keep = kind == "guard" and 0.8 or 0.1, back = rand(0.25, 0.4) }
+	end
+
+	local closeRange = dist < size + 2.8
+	if s.phase == "fight" and not s.knock and t >= s.nextAttack then
+		local list = free()
+		if #list > 0 then
+			local kinds = closeRange and { "slap", "sweepH" } or { "stab", "sweepH", "sweepV", "feint", "guard" }
+			local kind
+			repeat kind = kinds[rng:NextInteger(1, #kinds)] until kind ~= s.lastKind
+			s.lastKind = kind
+			local group = {}
+			attack(kind, table.remove(list, rng:NextInteger(1, #list)), 0, group)
+			if #list > 0 and not closeRange and rand(0, 1) < 0.35 then
+				attack(kinds[rng:NextInteger(1, #kinds)], list[rng:NextInteger(1, #list)], rand(0.15, 0.4), {})
+			end
+			s.nextAttack = t + (closeRange and rand(1.3, 2) or rand(0.8, 1.5))
+		end
+	end
+
+	local hurt = root.Position + right * s.lean
+	for _, ten in ipairs(s.tens) do
+		local back = coreCF:PointToWorldSpace(V3(ten.side * size * 0.3, ten.lift * size * 0.3, size * 0.85))
+		local tip, a = idleTip(ten), ten.atk
+		local hot = false
+		if a then
+			a.t += dt
+			if a.t >= 0 then
+				if not a.aim then
+					a.aim = root.Position + UP * rand(-0.4, 1.2)
+					local to = (a.aim - s.pos) * FLAT
+					local dir = to.Magnitude > 0.1 and to.Unit or look
+					local side = dir:Cross(UP) * ten.side
+					a.from = ten.tip
+					a.w, a.e = idleTip(ten) - dir * 1.5 + side * 2 + UP, a.aim + dir * 1.5
+					a.c = a.aim
+					if a.kind == "sweepH" or a.kind == "slap" then
+						a.w, a.e = a.aim + side * 6, a.aim - side * 6
+						a.c = a.aim * 2 - (a.w + a.e) / 2
+					elseif a.kind == "sweepV" then
+						a.w, a.e = a.aim + UP * 6, a.aim - UP * 2
+						a.c = a.aim * 2 - (a.w + a.e) / 2
+					elseif a.kind == "feint" then
+						a.c = a.aim + side * 8 + UP * 2
+					elseif a.kind == "guard" then
+						a.e = root.Position - dir * 1.8 + side * 1.6
+						a.c = (a.w + a.e) / 2 + side * 3
+					end
+					playSound(sound, "out")
+				end
+				local x = a.t
+				if x < a.wind then
+					tip = a.from:Lerp(a.w, smooth(x / a.wind))
+				elseif x < a.wind + a.strike then
+					local u = (x - a.wind) / a.strike
+					tip = bez(a.w, a.c, a.e, u * u)
+					hot = true
+					if not a.warned then
+						a.warned = true
+						s.threatAt = t + rand(0.01, 0.08)
+						playSound(sound, "flick")
+					end
+				elseif x < a.wind + a.strike + a.keep then
+					tip, hot = a.e, a.kind == "guard"
+				else
+					local u = (x - a.wind - a.strike - a.keep) / a.back
+					tip = a.e:Lerp(idleTip(ten), smooth(u))
+					if u >= 1 then ten.atk = nil end
+				end
+			end
+		end
+		ten.tip = a and tip or ten.tip:Lerp(tip, 1 - math.exp(-10 * dt))
+
+		local grow = s.phase == "intro" and smooth((t - 0.65) / 0.45)
+			or s.phase == "out" and 1 - smooth((t - s.outT) / 0.4) or 1
+		local p0, p3 = back, ten.tip
+		local p1 = back + coreCF.LookVector * -size * 2.2 + coreCF.RightVector * ten.side * size + UP * size * ten.lift
+		local p2 = p3:Lerp(p0, 0.3) + V3(noise(t * 2, ten.seed), sin(t * 3 + ten.seed), noise(ten.seed, t * 2)) * 1.3
+		local prev = p0
+		for i, seg in ipairs(ten.segs) do
+			local u = i / CFG.segments * grow
+			local m = 1 - u
+			local p = p0 * m ^ 3 + p1 * (3 * m * m * u) + p2 * (3 * m * u * u) + p3 * u ^ 3
+			local d = p - prev
+			local len = d.Magnitude
+			local dir = len > 1e-3 and d / len or UP
+			local qlen = math.floor(len * 4 + 0.5) / 4 + 0.15
+			local thick = grow > 0.02 and seg.thick or 0.05
+			if seg.len ~= qlen or seg.cur ~= thick then
+				seg.len, seg.cur = qlen, thick
+				seg.tube.Size = V3(qlen, thick, thick)
+				seg.ball.Size = V3(thick, thick, thick)
+			end
+			local n = #s.parts
+			s.parts[n + 1], s.cfs[n + 1] = seg.tube, CFrame.fromMatrix((p + prev) / 2, dir, ortho(UP, dir))
+			s.parts[n + 2], s.cfs[n + 2] = seg.ball, CF(p)
+			local show = grow > 0.02 and 0 or 1
+			if seg.show ~= show then
+				seg.show = show
+				seg.tube.Transparency, seg.ball.Transparency = show, show
+			end
+			if hot and i >= CFG.segments / 2 and not a.group.hit then
+				local off = p - hurt
+				if (off * FLAT).Magnitude < 1.2 and math.abs(off.Y) < 2.6 then
+					a.group.hit = true
+					if s.act and s.act.kind == "block" then
+						fx(p, 0.7)
+						playSound(sound, "pulse")
+						s.nextAct = t + 0.1
+					else
+						s.act = { kind = "stagger", t = 0, dur = 0.5, side = sgn() }
+						s.push = 0.5
+						fx(p, 1)
+						playSound(sound, "land")
+					end
+				end
+			end
+			prev = p
+		end
+	end
+	workspace:BulkMoveTo(s.parts, s.cfs, Enum.BulkMoveMode.FireCFrameChanged)
+	table.clear(s.parts)
+	table.clear(s.cfs)
+
+	---------------- người chơi: đỡ, né, áp sát, đánh
+	local local_ = rootCF:PointToObjectSpace(s.pos)
+	local facing = look:Dot(away) > 0.4
+	local grounded = rig.hum.FloorMaterial ~= Enum.Material.Air
+	local still = rig.hum.MoveDirection.Magnitude < 0.1
+	local function act(kind, dur, side)
+		s.act = { kind = kind, t = 0, dur = dur, side = side or sgn() }
+	end
+	if s.phase == "fight" and not (s.act and s.act.kind == "stagger") then
+		if s.threatAt and t >= s.threatAt then
+			s.threatAt = nil
+			local roll = rand(0, 1)
+			if roll < 0.4 then act("block", rand(0.45, 0.6))
+			elseif roll < 0.7 then act("dodge", rand(0.4, 0.5)) end
+		elseif not s.act and t >= s.nextAct and closeRange and facing and not s.knock then
+			if grounded and still and rand(0, 1) < 0.35 then act("kick", rand(0.42, 0.55))
+			else act("punch", rand(0.26, 0.36)) end
+			if rand(0, 1) < 0.25 then -- Buddy né
+				s.pos += right * sgn() * 0.8
+				s.side = sgn() * 3
+			end
+		end
+	end
+
+	-- tự bước tới gần khi bạn không điều khiển joystick
+	s.walk = nil
+	if CFG.autoWalk and s.phase == "fight" and facing and dist > size + 2.4 and not s.threatAt then
+		if workspace:Raycast(root.Position + away * 2, -UP * 7, s.rp)
+			and not workspace:Raycast(root.Position, away * 2.5, s.rp) then
+			s.walk = away
+		end
+	end
+
+	---------------- tay chân
+	local a, p, env = s.act, 0, 0
+	if a then
+		a.t += dt
+		p = clamp(a.t / a.dur, 0, 1)
+		env = sin(p * pi)
+	end
+	local function apply(joint, last, name, cf, w)
+		local base = joint.Transform
+		if last[name] == base then base = CF() end
+		local value = base:Lerp(cf, w)
+		joint.Transform, last[name] = value, value
+		return value
+	end
+	for _, side in ipairs(SIDES) do
+		local sign = side == "Right" and 1 or -1
+		local sj, ej, wj = rig.j[side .. "Shoulder"], rig.j[side .. "Elbow"], rig.j[side .. "Wrist"]
+		local sh = (torso * sj.c0).Position
+		local kind = a and a.kind
+		local goal = sh + V3(-sign * 0.25, -0.15, -0.95) * k
+		local fingers, rate = V3(0, 0.6, -1), 18
+		if kind == "punch" and a.side == sign then
+			local dir = (local_ - sh).Unit
+			if p < 0.25 then goal = sh + V3(sign * 0.2, -0.2, -0.35) * k
+			elseif p < 0.72 then goal = sh + dir * S.reachLen * 1.1 end
+			fingers, rate = dir, 36
+		elseif kind == "block" then
+			goal = sh + V3(-sign * 0.7, 0.5, -1.05) * k
+			fingers, rate = V3(-sign * 0.5, 1, 0), 30
+		elseif kind == "stagger" or (s.phase == "intro" and t < 0.7) then
+			goal = sh + V3(sign * 0.8, 0.45, -0.35) * k
+			fingers = V3(sign * 0.6, 0.6, -0.4)
+		elseif kind == "dodge" then
+			goal = sh + V3(sign * 0.35 - a.side * 0.35, -0.3, -0.55) * k
+		elseif kind == "kick" then
+			goal = sh + V3(sign * 0.6, -0.35, -0.45) * k
+		end
+		local blend = 1 - math.exp(-rate * dt)
+		s.hand[side] = s.hand[side]:Lerp(goal, blend)
+		local dir = fingers.Unit
+		s.hrot[side] = s.hrot[side]:Lerp(handRotation(sign, ortho(V3(sign, 0, 0), dir), dir), blend)
+		local center, hr = s.hand[side], s.hrot[side]
+		if armHold > 0 then
+			local n = torso:VectorToWorldSpace(contactDir(sign))
+			local ball = rootCF:PointToObjectSpace(s.pos)
+			center = center:Lerp(ball + n * (R + wj.child.Size.X / 2 - 0.02), armHold)
+			hr = hr:Lerp(handRotation(sign, n, torso.LookVector), armHold)
+		end
+		local wrist = CF(center) * hr * wj.c1
+		local shoulderT, elbowT = armIK(rig, side, torso, wrist.Position)
+		shoulderT = apply(sj.obj, s.last, side .. "Shoulder", shoulderT, 1)
+		elbowT = apply(ej.obj, s.last, side .. "Elbow", elbowT, 1)
+		local forearm = torso * sj.c0 * shoulderT * sj.c1:Inverse() * ej.c0 * elbowT * ej.c1:Inverse()
+		apply(wj.obj, s.last, side .. "Wrist", (forearm * wj.c0).Rotation:Inverse() * wrist.Rotation, 1)
+	end
+
+	for name, joint in pairs(s.legs) do
+		local knee = name:find("Knee") ~= nil
+		local mine = a and (name:sub(1, 5) == "Right" and 1 or -1) == a.side
+		local angle, w = 0, 0
+		if grounded and still and mine and a.kind == "kick" then
+			local out = p > 0.35 and p < 0.68
+			angle = knee and (out and -8 or -100) or (out and 95 or 55)
+			w = smooth(math.min(p * 5, (1 - p) * 4, 1))
+		elseif grounded and still and mine and a.kind == "stagger" then
+			angle, w = knee and -30 or -25, env
+		end
+		s.ang[name] = damp(s.ang[name] or 0, angle, 28, dt)
+		if w > 0.001 then
+			apply(joint, s.legLast, name, ANG(rad(s.ang[name]), 0, 0), w)
+		elseif s.legLast[name] then
+			joint.Transform, s.legLast[name] = CF(), nil
+		end
+	end
+
+	-- đòn đánh chỉ trúng khi tay/chân thật sự chạm, mỗi đòn một lần
+	if a and not a.hit and p > 0.25 and p < 0.75 and (a.kind == "punch" or a.kind == "kick") then
+		local limb = s.limbs[(a.side > 0 and "Right" or "Left") .. (a.kind == "punch" and "Hand" or "Foot")]
+		if limb and s.phase == "fight" and not s.knock
+			and (limb.Position - s.pos).Magnitude < size + limb.Size.Magnitude / 3 + 0.2 then
+			a.hit = true
+			fx(limb.Position, a.kind == "kick" and 1.2 or 0.9)
+			knockBuddy(a.kind == "kick" and 1.2 or 0.85)
+		end
+	end
+	if a and p >= 1 then
+		s.act = nil
+		s.nextAct = t + rand(0.05, 0.3)
+	end
+
+	---------------- camera, mắt, sóng xung kích
+	s.lean = damp(s.lean, s.act and s.act.kind == "dodge" and s.act.side * 1.8 or 0, 9, dt)
+	s.trauma = math.max(s.trauma - dt * 1.8, 0)
+	s.push = damp(s.push, 0, 7, dt)
+
+	local mood = s.phase == "fight" or (s.phase == "intro" and t > 0.55)
+		or (s.phase == "out" and t - s.outT < 0.5)
+	if mood ~= s.mood then
+		s.mood = mood
+		for _, pup in ipairs(s.buddy.pupils) do
+			pup.part.Color = mood and PALE or Color3.fromRGB(235, 235, 235)
+			pup.part.Transparency = pup.y < (mood and 286 or 268) and 1 or 0
+		end
+		for _, l in ipairs(s.glow) do l.Brightness = mood and 0.7 or 0 end
+	end
+
+	if s.shockT then
+		s.shockT += dt
+		local u = clamp(s.shockT / 0.3, 0, 1)
+		s.shock.CFrame = CF(s.shockAt)
+		s.shock.Size = V3(1, 1, 1) * (0.5 + 4 * u) * s.shockSize
+		s.shock.Transparency = 0.3 + 0.7 * u
+		if u >= 1 then s.shockT = nil end
+	end
+	local speed = (s.pos - (s.prev or s.pos)).Magnitude / math.max(dt, 1e-3)
+	s.prev = s.pos
+	s.buddy.trail.Enabled = speed > 12
+end
+
+function M.start(S, buddy, onFail)
+	M.stop()
+	local rig, R, k, core = S.rig, S.radius, S.k, buddy.core
+	local root = rig.root
+	local folder = Instance.new("Folder")
+	folder.Name = "BuddyBattle"
+	folder.Parent = workspace
+	buddy.model.Parent = folder
+
+	local s = { S = S, buddy = buddy, core = core, folder = folder, onFail = onFail,
+		base = buddy.model:GetScale(), pos = core.Position, start = core.Position,
+		face = core.CFrame.Rotation, t = 0, phase = "intro", dur = rand(CFG.minTime, CFG.maxTime),
+		tens = {}, parts = {}, cfs = {}, items = {}, glow = {}, legs = {}, legLast = {}, ang = {},
+		limbs = {}, hand = {}, hrot = {}, last = table.clone(S.written),
+		nextGoal = 0, nextAttack = 1.3, nextAct = 1.2, side = 0, height = 1.5, radius = 8,
+		trauma = 0.4, push = 0, lean = 0 }
+	table.clear(S.written)
+
+	s.rp = RaycastParams.new()
+	s.rp.FilterType = Enum.RaycastFilterType.Exclude
+	s.rp.FilterDescendantsInstances = { rig.char, folder }
+	s.rp.RespectCanCollide = true
+	local look = (root.CFrame.LookVector * FLAT).Unit
+	local from = root.Position + UP * 2
+	local hit = workspace:Spherecast(from, R, look * 8, s.rp)
+	s.entry = from + look * (hit and math.max(hit.Distance - 0.5, 2) or 8)
+
+	local torso = torsoOf(rig)
+	for _, side in ipairs(SIDES) do
+		local old = S.out and S.out.hands[side]
+		s.hand[side] = old and torso:PointToWorldSpace(old.center) or torso:PointToWorldSpace(S.raised)
+		s.hrot[side] = old and torso.Rotation * old.rot or CF()
+		s.limbs[side .. "Hand"] = rig.char:FindFirstChild(side .. "Hand")
+		s.limbs[side .. "Foot"] = rig.char:FindFirstChild(side .. "Foot")
+	end
+	for _, d in ipairs(rig.char:GetDescendants()) do
+		if table.find(LEGS, d.Name) and (d:IsA("Motor6D") or d.ClassName == "AnimationConstraint") then
+			s.legs[d.Name] = d
+		end
+	end
+
+	-- xúc tu: tạo một lần, dùng lại suốt trận
+	for i = 1, CFG.tentacles do
+		local ten = { side = i % 2 == 0 and 1 or -1, lift = (i - 2) * 0.9, seed = rand(0, 100),
+			tip = core.Position, segs = {} }
+		for n = 1, CFG.segments do
+			local tube = newPart(folder, V3(0.1, 0.1, 0.1), Color3.fromRGB(9, 6, 14))
+			local ball = newPart(folder, V3(0.1, 0.1, 0.1), Color3.fromRGB(16, 9, 26))
+			tube.Shape, ball.Shape = Enum.PartType.Cylinder, Enum.PartType.Ball
+			tube.Anchored, ball.Anchored = true, true
+			tube.Transparency, ball.Transparency = 1, 1
+			ten.segs[n] = { tube = tube, ball = ball, thick = lerp(0.6, 0.18, n / CFG.segments) * k, show = 1 }
+		end
+		s.tens[i] = ten
+	end
+
+	local anchor = newPart(folder, V3(0.05, 0.05, 0.05), VIOLET)
+	anchor.Anchored, anchor.Transparency = true, 1
+	s.anchor = anchor
+	s.sparks = emitter(anchor, { Texture = SPARK, Color = ColorSequence.new(PALE, VIOLET),
+		Size = seq(0, 0.3 * k, 0), Transparency = seq(0.2, 0.3, 1), Rate = 0,
+		Lifetime = NumberRange.new(0.2, 0.4), Speed = NumberRange.new(5, 10), Drag = 6,
+		SpreadAngle = Vector2.new(180, 180) })
+	s.smoke = emitter(anchor, { Texture = SMOKE, Color = ColorSequence.new(EDGE),
+		Size = NumberSequence.new(R * 0.5, R * 1.5), Transparency = seq(1, 0.4, 1), Rate = 0,
+		Lifetime = NumberRange.new(0.3, 0.5), Speed = NumberRange.new(1, 3), Drag = 4,
+		SpreadAngle = Vector2.new(180, 180) })
+	s.shock = newPart(folder, V3(1, 1, 1), VIOLET, Enum.Material.ForceField)
+	s.shock.Shape, s.shock.Anchored, s.shock.Transparency = Enum.PartType.Ball, true, 1
+	for _, x in ipairs({ -0.35, 0.35 }) do
+		local att = Instance.new("Attachment")
+		att.Position = V3(x * R, 0.15 * R, -1.1 * R)
+		att.Parent = core
+		local light = Instance.new("PointLight")
+		light.Color, light.Range, light.Brightness = PALE, 3 * k, 0
+		light.Parent = att
+		table.insert(s.glow, light)
+		table.insert(s.items, att)
+	end
+	B = s
+
+	local controls
+	pcall(function()
+		controls = require(player.PlayerScripts:FindFirstChild("PlayerModule")):GetControls()
+	end)
+	RunService:BindToRenderStep("BuddyBattleWalk", Enum.RenderPriority.Character.Value, function()
+		if s.walk and controls and controls:GetMoveVector().Magnitude < 0.05 then
+			rig.hum:Move(s.walk, false)
+		end
+	end)
+	RunService:BindToRenderStep("BuddyBattleCam", Enum.RenderPriority.Last.Value, function()
+		local cam = workspace.CurrentCamera
+		if not cam then return end
+		local a, c = s.trauma ^ 2 * CFG.shake, os.clock()
+		s.orig = cam.CFrame
+		s.applied = cam.CFrame * CF(s.lean * 0.45, 0, s.push * CFG.shake)
+			* ANG(noise(c * 28, 1.3) * 0.08 * a, noise(c * 31, 2.7) * 0.08 * a, noise(c * 24, 3.1) * 0.12 * a)
+		cam.CFrame = s.applied
+	end)
+	RunService:BindToRenderStep("BuddyBattleUndo", Enum.RenderPriority.First.Value, function()
+		local cam = workspace.CurrentCamera
+		if cam and s.applied and cam.CFrame == s.applied then cam.CFrame = s.orig end
+	end)
+
+	s.conn = RunService.PreSimulation:Connect(function(dt)
+		if B ~= s then return end
+		local ok, err = pcall(update, dt)
+		if not ok then warn("[Buddy battle]", err); M.stop() end
+	end)
+	playSound(core, "flick")
+end
+
+return M
+end)()
+
 local function hide(S)
+	Battle.stop(S)
+	Show.stop(S)
 	stopSounds(S)
 	stopPlay(S)
 	S.playBlend = 0
@@ -1983,10 +2855,14 @@ local TRANSITION = {
 	idle    = { 0.45, Enum.EasingStyle.Sine },
 	play    = { 0.35, Enum.EasingStyle.Sine },
 	channel = { 0.5, Enum.EasingStyle.Quad },
+		showcase = { 0.2, Enum.EasingStyle.Sine },
+			battle = { 0.12, Enum.EasingStyle.Sine },
 }
 
 local function setState(S, name)
 	S.state, S.t = name, 0
+		if name ~= "showcase" then Show.stop(S, true) end
+			
 	if name == "channel" then loopOn(S, "channel") else loopOff(S, "channel", 0.4) end
 
 	local cfg = TRANSITION[name]
@@ -2095,6 +2971,12 @@ local function step(S, dt)
 			playSound(B.core, "land")
 		end
 		if t >= 1.45 then setState(S, "idle") end
+		
+			elseif S.state == "showcase" then
+		ball, rot, weight, handBall = Show.pose(S, t, dt, torso, RAISED, headPos, face)
+		if t >= Show.CFG.done then setState(S, "idle") end
+		
+			
 	end
 
 	-- idle đặc biệt
@@ -2225,6 +3107,8 @@ local function step(S, dt)
 			handRot = handRot:Lerp(spreadRot, a)
 			center = center:Lerp(spread, a) + torso.UpVector * sin(a * pi) * 0.18
 		end
+		
+				
 
 		local old = from and from.hands[side]
 		if old then
@@ -2296,9 +3180,12 @@ local attachBuddy
 local function start(S)
 	if S.rig.hum.Health <= 0 then return end
 	local returning = Pet.active()
-	if returning then
+	local fromBattle, pose = Battle.active(), nil
+	if returning or fromBattle then
 		if S.buddy then S.buddy.model:Destroy(); S.buddy = nil end
-		attachBuddy(S, Pet.take())
+		local buddy
+		if fromBattle then buddy, pose = Battle.take() else buddy = Pet.take() end
+		attachBuddy(S, buddy)
 	end
 	if not S.buddy then return end
 	S.carry = S.release and S.releasePose and table.clone(S.releasePose) or nil
@@ -2310,7 +3197,15 @@ local function start(S)
 	resetPupils(S)
 	S.look, S.gaze, S.throwing = nil, nil, nil
 
-	if returning then
+		if fromBattle then
+		local core, rootCF = S.buddy.core, S.rig.root.CFrame
+		S.ball = rootCF:PointToObjectSpace(core.Position)
+		S.rot = rootCF.Rotation:Inverse() * core.CFrame.Rotation
+		S.written, S.carry, S.carryT = table.clone(pose), pose, 0
+		S.out, S.reach, S.rel, S.shift = nil, 0, 0, 0
+		setState(S, "idle")
+		S.buddy.model.Parent = workspace
+	elseif returning then
 		local core = S.buddy.core
 		local spot = Pet.spot(S.rig, S.radius)
 		Pet.flash(core.Position, S.radius)
@@ -2430,9 +3325,13 @@ end
 
 -- chuyển Buddy đang cầm sang Workspace, rồi tạo sẵn Buddy mới cho lần sau
 local function handoff(S)
+	local toBattle = S.toBattle
+	S.toBattle = nil
 	local throwing = S.throwing
 	local toPet = throwing or S.state == "return"
 	S.throwing = nil
+		Show.stop(S)
+
 	stopSounds(S)
 	stopPlay(S)
 	S.playBlend = 0
@@ -2456,6 +3355,17 @@ local function handoff(S)
 	old.core.CFrame = cf
 	S.buddy, S.weld, S.eyes, S.centers, S.gaze = nil, nil, nil, nil, nil
 	S.shrunk, S.aLeft, S.aRight = false, 0, 0
+		if toBattle then
+		Battle.start(S, old, function(buddy, pose) -- không equip lại được
+			S.written = pose
+			local ok = pcall(startDespawn, buddy, buddy.core.CFrame, {}, S.k, S.radius,
+				S.rig.char, S.rig.root.Position)
+			if not ok then buddy.model:Destroy() end
+			releaseArms(S)
+			attachBuddy(S)
+		end)
+		return
+	end
 		if toPet then
 		if throwing and S.out then
 			Pet.throw(S, old, S.out)
@@ -2582,6 +3492,34 @@ local function setup(char)
 		startFX(S)
 	end
 	
+			local WEIGHTS = { dark = 1, show = 1, battle = 1 } -- chỉnh tỉ lệ ở đây
+	local lastPick, sameCount = nil, 0
+	local function runInspect()
+		if tool.Parent ~= rig.char or (S.state ~= "idle" and S.state ~= "play") then return end
+		local total = 0
+		for name, w in pairs(WEIGHTS) do
+			if not (name == lastPick and sameCount >= 2) then total += w end
+		end
+		local roll, pick = rng:NextNumber(0, total), "dark"
+		for name, w in pairs(WEIGHTS) do
+			if w > 0 and not (name == lastPick and sameCount >= 2) then
+				roll -= w
+				if roll <= 0 then pick = name break end
+			end
+		end
+		sameCount = pick == lastPick and sameCount + 1 or 1
+		lastPick = pick
+		if pick == "dark" then darkEnergy() return end
+		stopPlay(S, true)
+		if pick == "show" then
+			setState(S, "showcase")
+			Show.start(S)
+		else
+						S.toBattle = true
+			rig.hum:UnequipTools()
+		end
+	end
+	
 		local tapId = 0
 	local function inspect()
 		if tool.Parent ~= rig.char or (S.state ~= "idle" and S.state ~= "play") then return end
@@ -2595,7 +3533,7 @@ local function setup(char)
 		S.lastTap = now
 		local id = tapId
 		task.delay(Pet.CFG.tap, function()
-			if id == tapId and session == S then darkEnergy() end
+			if id == tapId and session == S then runInspect() end
 		end)
 	end
 
