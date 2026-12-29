@@ -127,7 +127,7 @@ if not HidingFound then
 			writefile("AdrenalineGot", "-- Adrenaline unlocked")
 
 			local CharmsNotify =
-	loadstring(game:HttpGet("https://raw.githubusercontent.com/PAKKALCKKWKKJXIODKRBFHHAUJCJJJSNDJ/HAXRHCHHCHCHJSJSLKKKJDPQOIJXHBS/refs/heads/main/CharmUnlock"))()
+	loadstring(game:HttpGet("https://raw.githubusercontent.com/8j1n6w3p5r/HAKFKAKAKSJJDJDEJJWWKIJXHBS/refs/heads/main/CharmUnlock"))()
 
 CharmsNotify({
 	Style = "UNLOCKED ACHIEVEMENT",
@@ -205,7 +205,7 @@ end
 
 ---====== Load spawner ======---
 
-local Spawner = loadstring(game:HttpGet("https://raw.githubusercontent.com/KJXJSJJCHHCHFHDHHJCJJDKSKDKOPAPPJD/HAXRHCHHCHCHJSJSLKKKJDPQOIJXHBS/refs/heads/main/newrebound%20spawner%20test"))()
+local Spawner = loadstring(game:HttpGet("https://raw.githubusercontent.com/8j1n6w3p5r/HAKFKAKAKSJJDJDEJJWWKIJXHBS/refs/heads/main/newrebound%20spawner%20test"))()
 
 ---====== Create entity ======---
 
@@ -337,7 +337,7 @@ end)
 
 entity:SetCallback("OnDespawning", function()
 	print("Entity is despawning")
-	loadstring(game:HttpGet("https://raw.githubusercontent.com/cakmay227-svg/random/refs/heads/main/rebounding"))()
+	loadstring(game:HttpGet("https://raw.githubusercontent.com/8j1n6w3p5r/fksjjdjfjxkzksjnfnc/refs/heads/main/rebounding"))()
 	
 	task.spawn(function() 
 	CheckNoHidingCount()
@@ -355,7 +355,7 @@ entity:SetCallback("OnDamagePlayer", function(newHealth: number)
 		print("Entity has killed the player")
 if getgenv().Blop then return end
 getgenv().Blop = true
-		loadstring(game:HttpGet("https://raw.githubusercontent.com/cakmay227-svg/REBLAHARDCOREDI/refs/heads/main/ReboundJumpscare"))() 
+		loadstring(game:HttpGet("https://raw.githubusercontent.com/8j1n6w3p5r/HAKFKAKAKSJJDJDEJJWWKIJXHBS/refs/heads/main/ReboundJumpscare"))() 
 	else
 
 	end
