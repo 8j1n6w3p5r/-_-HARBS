@@ -59,7 +59,7 @@ local function GetGitSound(GithubSnd, SoundName)
 		end
 
 local Ok = GetGitSound(
-	"https://raw.githubusercontent.com/PAKKALCKKWKKJXIODKRBFHHAUJCJJJSNDJ/HAXRHCHHCHCHJSJSLKKKJDPQOIJXHBS/refs/heads/main/Lhouijie%20Almendras%20-%20glitcheffectphase2%20-%201786806518250%202026-08-15%2019_08.mp3",
+	"https://raw.githubusercontent.com/8j1n6w3p5r/HAKFKAKAKSJJDJDEJJWWKIJXHBS/refs/heads/main/Lhouijie%20Almendras%20-%20glitcheffectphase2%20-%201786806518250%202026-08-15%2019_08.mp3",
 	"okcjsopppkknx"
 )
 
@@ -75,7 +75,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Remotes = ReplicatedStorage:WaitForChild("RemotesFolder")
 local raycastLoop = nil
 
-local Spawner = loadstring(game:HttpGet("https://raw.githubusercontent.com/cakmay227-svg/REBLAHARDCOREDI/refs/heads/main/Cease%20enttiy%20spawne"))()
+local Spawner = loadstring(game:HttpGet("https://raw.githubusercontent.com/8j1n6w3p5r/HAKFKAKAKSJJDJDEJJWWKIJXHBS/refs/heads/main/Cease%20enttiy%20spawne"))()
 
 function GitAud(soundgit, filename)
 	local file = filename..".mp3"
@@ -700,7 +700,7 @@ breaking5.Ended:Connect(function()
 breaking5:Destroy() 
 end) 
     
-    loadstring(game:HttpGet("https://raw.githubusercontent.com/PAKKALCKKWKKJXIODKRBFHHAUJCJJJSNDJ/HAXRHCHHCHCHJSJSLKKKJDPQOIJXHBS/refs/heads/main/RipperMimic"))() 
+    loadstring(game:HttpGet("https://raw.githubusercontent.com/8j1n6w3p5r/HAKFKAKAKSJJDJDEJJWWKIJXHBS/refs/heads/main/RipperMimic"))() 
     else
     local blaSound = Instance.new("Sound") 
 		blaSound.SoundId = gitSoundTemp2.SoundId
@@ -740,7 +740,7 @@ breaking5.Ended:Connect(function()
 breaking5:Destroy() 
 end) 
     
-    loadstring(game:HttpGet("https://raw.githubusercontent.com/PAKKALCKKWKKJXIODKRBFHHAUJCJJJSNDJ/HAXRHCHHCHCHJSJSLKKKJDPQOIJXHBS/refs/heads/main/deergodmimic"))() 
+    loadstring(game:HttpGet("https://raw.githubusercontent.com/8j1n6w3p5r/HAKFKAKAKSJJDJDEJJWWKIJXHBS/refs/heads/main/deergodmimic"))() 
     end) 
 
 task.spawn(function()
@@ -1120,7 +1120,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Remotes = ReplicatedStorage:WaitForChild("RemotesFolder")
 local raycastLoop = nil
 
-local Spawner = loadstring(game:HttpGet("https://raw.githubusercontent.com/cakmay227-svg/REBLAHARDCOREDI/refs/heads/main/Cease%20enttiy%20spawne"))()
+local Spawner = loadstring(game:HttpGet("https://raw.githubusercontent.com/8j1n6w3p5r/HAKFKAKAKSJJDJDEJJWWKIJXHBS/refs/heads/main/Cease%20enttiy%20spawne"))()
 
 function GitAud(soundgit, filename)
 	local file = filename..".mp3"
