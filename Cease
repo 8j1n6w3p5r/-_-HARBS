@@ -53,7 +53,7 @@ end
 
 task.spawn(function()
 	CustomGitSound(
-	"https://github.com/cakmay227-svg/random/raw/refs/heads/main/XRecorder_Edited_20260731_01.mp3",
+	"https://github.com/8j1n6w3p5r/random/raw/refs/heads/main/XRecorder_Edited_20260731_01.mp3",
 	2,
 	10000000,
 	"CEASEKILLLL",
@@ -389,7 +389,7 @@ entity:SetCallback("OnChecking", function()
 		sound.SoundId = (getcustomasset or getsynasset)(SoundName .. ".mp3")
 		return sound
 	end
-	local Jumpscare = GetGitSound("https://github.com/cakmay227-svg/random/raw/refs/heads/main/XRecorder_Edited_20260804_03.mp3?raw=true","jcjjeidicicicu")
+	local Jumpscare = GetGitSound("https://github.com/8j1n6w3p5r/random/raw/refs/heads/main/XRecorder_Edited_20260804_03.mp3?raw=true","jcjjeidicicicu")
 	Jumpscare.Parent = workspace:FindFirstChild("CeaseBla").HSUR
 	Jumpscare.Volume = 3
 	Jumpscare.Name = "CSREAMMM" 

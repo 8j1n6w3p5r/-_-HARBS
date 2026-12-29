@@ -2069,7 +2069,7 @@ for _, entity in ipairs(RoomEntities) do
 	end  
 
 	local dark = Instance.new("Sound")  
-	dark.SoundId = "https://github.com/cakmay227-svg/random/raw/refs/heads/main/lv_0_20260804063845.mp3?raw=true"  
+	dark.SoundId = "https://github.com/8j1n6w3p5r/random/raw/refs/heads/main/lv_0_20260804063845.mp3?raw=true"  
 	dark.Parent = workspace  
 	dark.RollOffMaxDistance = 1000000000  
 	dark.Volume = 2.5  
@@ -2224,7 +2224,7 @@ StatueConn:Disconnect()
 game.ReplicatedStorage.GameData.LatestRoom.Changed:Wait()
 
 local court = Instance.new("Sound")  
-	court.SoundId = "https://github.com/cakmay227-svg/random/raw/refs/heads/main/YTDown.com_YouTube_DOORS-UNUSED-OST-Courtyard-Entrance_Media_CtXLnh9DgrI_001_1080p.mp3?raw=true"  
+	court.SoundId = "https://github.com/8j1n6w3p5r/random/raw/refs/heads/main/YTDown.com_YouTube_DOORS-UNUSED-OST-Courtyard-Entrance_Media_CtXLnh9DgrI_001_1080p.mp3?raw=true"  
 	court.Parent = workspace  
 	court.RollOffMaxDistance = 1000000000  
 	court.Volume = 1.3  
@@ -2271,7 +2271,7 @@ Room49Conn:Disconnect()
 game.ReplicatedStorage.GameData.LatestRoom.Changed:Wait()
 
 local court = Instance.new("Sound")  
-	court.SoundId = "https://github.com/cakmay227-svg/random/raw/refs/heads/main/XRecorder_Edited_20260804_02%20(1).mp3?raw=true"  
+	court.SoundId = "https://github.com/8j1n6w3p5r/random/raw/refs/heads/main/XRecorder_Edited_20260804_02%20(1).mp3?raw=true"  
 	court.Parent = workspace  
 	court.RollOffMaxDistance = 1000000000  
 	court.Volume = 2  
@@ -2361,7 +2361,7 @@ local function GetGitSound(GithubSnd, SoundName)
 			return sound
 		end
 		
-		local BLOPJ = GetGitSound("https://github.com/cakmay227-svg/random/raw/refs/heads/main/YTDown.com_YouTube_Seek-Hard-Mode-Ost_Media_cAjv2KH_Vc0_001_1080p.mp3?raw=true?raw=true", "kvkkdjdjcjjj")
+		local BLOPJ = GetGitSound("https://github.com/8j1n6w3p5r/random/raw/refs/heads/main/YTDown.com_YouTube_Seek-Hard-Mode-Ost_Media_cAjv2KH_Vc0_001_1080p.mp3?raw=true?raw=true", "kvkkdjdjcjjj")
 
 
 
