@@ -1,4 +1,3 @@
--- bhbfggh
 local DoorData = {}
 local ignoredDoors = {}
 local SpeedAutoPrompt = false
@@ -6,14 +5,31 @@ getgenv().Laziness = 0
 getgenv().Lazied = false
 
 local function GetGitSound(GithubSnd, SoundName, parent)
-local url = GithubSnd
-if not isfile(SoundName .. ".mp3") then
-writefile(SoundName .. ".mp3", game:HttpGet(url))
-end
-local sound = Instance.new("Sound")
-sound.SoundId = (getcustomasset or getsynasset)(SoundName .. ".mp3")
-sound.Parent = parent
-return sound
+	local file = SoundName .. ".mp3"
+	local sound = Instance.new("Sound")
+
+	local function isBad(data)
+		return #data < 1000 or data:sub(1, 3) == "404" or data:sub(1, 1) == "<"
+	end
+
+	-- xoá file lỗi đã cache từ trước
+	if isfile(file) and isBad(readfile(file)) then
+		delfile(file)
+	end
+
+	if not isfile(file) then
+		local ok, data = pcall(game.HttpGet, game, GithubSnd)
+		if not ok or isBad(data) then
+			warn("[Sound] Tải lỗi:", SoundName, GithubSnd, ok and data:sub(1, 100) or data)
+			sound.Parent = parent
+			return sound -- sound rỗng để script không bị crash
+		end
+		writefile(file, data)
+	end
+
+	sound.SoundId = (getcustomasset or getsynasset)(file)
+	sound.Parent = parent
+	return sound
 end
 
 local RunService = game:GetService("RunService")
