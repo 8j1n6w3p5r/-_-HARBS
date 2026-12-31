@@ -1,5 +1,3 @@
--- kdkdk
-
 local DoorData = {}
 local ignoredDoors = {}
 local SpeedAutoPrompt = false
@@ -1161,8 +1159,8 @@ local function SetupWardrobe(wardrobe)
 					enterSound.RollOffMaxDistance = 30
 					enterSound.Volume = 0.7
 					enterSound.SoundId = GetGitSound(
-						"https://raw.githubusercontent.com/8j1n6w3p5r/fksjjdjfjxkzksjnfnc/refs/heads/main/openCloset%20new.mp3.oga.mp3?raw=true",
-						"jcjiejbhcus",
+						"https://github.com/8j1n6w3p5r/vojdhdncckoksjdfjjc/raw/refs/heads/main/openCloset%20new.mp3.oga.mp3?raw=true",
+						"cjlsdkckdks",
 						workspace
 					).SoundId
 					enterSound.Parent = v.Parent
@@ -1173,8 +1171,8 @@ local function SetupWardrobe(wardrobe)
 					exitSound.RollOffMaxDistance = 30
 					exitSound.Volume = 0.7
 					exitSound.SoundId = GetGitSound(
-						"https://raw.githubusercontent.com/8j1n6w3p5r/fksjjdjfjxkzksjnfnc/refs/heads/main/closeCloset%20new.mp3.oga.mp3?raw=true",
-						"kckjjebbcrd",
+						"https://github.com/8j1n6w3p5r/vojdhdncckoksjdfjjc/raw/refs/heads/main/closeCloset%20new.mp3.oga.mp3?raw=true",
+						"cjkskdjjf",
 						workspace
 					).SoundId
 					exitSound.Parent = v.Parent
