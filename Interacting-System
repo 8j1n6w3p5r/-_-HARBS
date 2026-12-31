@@ -1,3 +1,5 @@
+-- kdkdk
+
 local DoorData = {}
 local ignoredDoors = {}
 local SpeedAutoPrompt = false
