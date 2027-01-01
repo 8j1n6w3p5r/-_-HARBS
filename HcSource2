@@ -3,6 +3,9 @@ if getgenv().HcrLoaded then return end
 
 getgenv().HcrLoaded = true
 
+-- Multimonster: true = server hc-sync roll và phát cùng lúc cho mọi client trong phòng; false = roll cục bộ như cũ
+local MULTI_SYNC = true
+
 local TweenService = game:GetService("TweenService")
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -311,6 +314,7 @@ local webActions = {
 	rebound = runner("Rebound"),
 	cease = runner("Cease"),
 	frostbite = runner("Frostbite"),
+	multimonster = MULTI_SYNC and runner("multimonstet") or nil,
 }
 
 local waitDoorEntities = {
@@ -322,7 +326,7 @@ local waitDoorEntities = {
 -- sau khi đã qua đủ 1 chu kỳ (giây) của entity đó
 local FULL_TIMER = { -- = max trong TIMING.v5 của server
 	shocker = 100, deergod = 385, ripper = 179, silence = 560, rebound = 300,
-	frostbite = 500,
+	frostbite = 500, multimonster = 20,
 }
 
 local function isBlocked(event)
@@ -545,6 +549,7 @@ task.spawn(function()
             local url = WEB_URL .. "/events?room=" .. game.JobId
                 .. "&after=" .. string.format("%.0f", lastId)
                 .. "&ver=" .. VERSION .. "&mode=reignited"
+                .. "&mm=" .. (getgenv().MultiMonster == true and "1" or "0")
             if SHARE_STATUS then
                 url = url .. "&user=" .. game:GetService("Players").LocalPlayer.Name
                     .. "&door=" .. latestRoom.Value
@@ -1991,6 +1996,7 @@ local MultimonsterEntity = {
 }
 
 task.spawn(function()
+	if MULTI_SYNC then return end -- server hc-sync lo multimonster
 	local MultiCycle = math.floor(ServerNow() / MultimonsterEntity.Interval)
 
 	while true do
