@@ -55,23 +55,62 @@ CameraShake:ShakeOnce(
 	3
 )
 
-local function GitAud(soundgit, filename)
-	local file = filename..".mp3"
+-- kiểm tra nội dung có phải mp3 thật không (header ID3 hoặc frame sync 0xFF)
+local function isMp3(data)
+	return type(data) == "string" and #data > 200
+		and (data:sub(1, 3) == "ID3" or data:byte(1) == 0xFF)
+end
 
-	if not isfile(file) then
-		writefile(file, game:HttpGet(soundgit))
+-- kiểm tra nội dung có phải ogg thật không (header "OggS")
+local function isOgg(data)
+	return type(data) == "string" and #data > 200 and data:sub(1, 4) == "OggS"
+end
+
+local function GitAud(soundgit, filename)
+	local file = filename .. ".mp3"
+
+	-- cache đã có và hợp lệ thì dùng luôn
+	if isfile(file) then
+		local ok, data = pcall(readfile, file)
+		if ok and isMp3(data) then
+			return (getcustomasset or getsynasset)(file)
+		end
 	end
 
-	return (getcustomasset or getsynasset)(file)
+	-- tải mới: chỉ lưu khi nội dung đúng là mp3
+	local ok, data = pcall(game.HttpGet, game, soundgit)
+	if ok and isMp3(data) then
+		writefile(file, data)
+		return (getcustomasset or getsynasset)(file)
+	end
+
+	warn("[GitAud] Không tải được âm thanh, link lỗi hoặc không phải mp3: " .. tostring(soundgit))
+	return "" -- SoundId rỗng: không phát tiếng, không làm script lỗi
 end
 
 local function GetGitSound(GithubSnd, SoundName)
-	local url = GithubSnd
-	if not isfile(SoundName .. ".ogg") then
-		writefile(SoundName .. ".ogg", game:HttpGet(url))
+	local file = SoundName .. ".ogg"
+	local usable = false
+
+	-- cache đã có và hợp lệ thì dùng luôn (chấp nhận ogg hoặc mp3 để không loại nhầm)
+	if isfile(file) then
+		local ok, data = pcall(readfile, file)
+		usable = ok and (isOgg(data) or isMp3(data))
 	end
+
+	-- cache không dùng được thì tải lại, chỉ lưu khi đúng là âm thanh
+	if not usable then
+		local ok, data = pcall(game.HttpGet, game, GithubSnd)
+		if ok and (isOgg(data) or isMp3(data)) then
+			writefile(file, data)
+			usable = true
+		else
+			warn("[GetGitSound] Không tải được âm thanh: " .. SoundName .. " (" .. tostring(GithubSnd) .. ")")
+		end
+	end
+
 	local sound = Instance.new("Sound")
-	sound.SoundId = (getcustomasset or getsynasset)(SoundName .. ".ogg")
+	sound.SoundId = usable and (getcustomasset or getsynasset)(file) or ""
 	return sound
 end
 
