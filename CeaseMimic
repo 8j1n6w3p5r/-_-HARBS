@@ -113,7 +113,7 @@ end
 
 task.spawn(function()
 	CustomGitSound(
-	"https://github.com/8j1n6w3p5r/random/raw/refs/heads/main/XRecorder_Edited_20260731_01.mp3",
+	"https://github.com/8j1n6w3p5r/vojdhdncckoksjdfjjc/raw/refs/heads/main/XRecorder_Edited_20260731_01.mp3",
 	2,
 	10000000,
 	"jxjkskjjdj",
@@ -812,8 +812,8 @@ entity:SetCallback("OnChecking", function()
 
 	if Multi then
 		local Jumpscare = GetGitSound(
-			"https://github.com/iccdjkkkkskskhdgdgegvbfbgncjjdudejdjvi/REBLAHARDCOREDI/raw/refs/heads/main/XRecorder_Edited_20260808_02.mp3?raw=true",
-			"ftyhhggghhhhh"
+			"https://github.com/8j1n6w3p5r/-_-HARBS/raw/refs/heads/main/XRecorder_Edited_20260808_02.mp3?raw=true",
+			"xjksjxjjsnzx"
 		)
 
 		Jumpscare.Parent = Multi
@@ -1158,7 +1158,7 @@ end
 
 task.spawn(function()
 	CustomGitSound(
-	"https://github.com/8j1n6w3p5r/random/raw/refs/heads/main/XRecorder_Edited_20260731_01.mp3",
+	"https://github.com/8j1n6w3p5r/vojdhdncckoksjdfjjc/raw/refs/heads/main/XRecorder_Edited_20260731_01.mp3",
 	2,
 	10000000,
 	"jxjkskjjdj",
@@ -1743,8 +1743,8 @@ entity:SetCallback("OnChecking", function()
 
 	if Multi then
 		local Jumpscare = GetGitSound(
-			"https://github.com/iccdjkkkkskskhdgdgegvbfbgncjjdudejdjvi/REBLAHARDCOREDI/raw/refs/heads/main/XRecorder_Edited_20260808_02.mp3?raw=true",
-			"ftyhhggghhhhh"
+			"https://github.com/8j1n6w3p5r/-_-HARBS/raw/refs/heads/main/XRecorder_Edited_20260808_02.mp3?raw=true",
+			"hcjsjxjjf"
 		)
 
 		Jumpscare.Parent = Multi
