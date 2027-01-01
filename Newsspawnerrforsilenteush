@@ -1635,6 +1635,191 @@ do
 		return Compute(feet, hrp.Position, params, abort), nil
 	end
 
+	-- ===== SMART DRIVE: quán tính, ga/phanh, drift =====
+	-- Chỉnh bằng getgenv().RushMovementConfig = {MaxSpeed = 70, ...} trước khi chạy script
+	local M = {
+		CruiseSpeed = 22, MaxSpeed = 52, AggressiveSpeed = 60, PathSpeed = 38, CornerSpeed = 18,
+		Accel = 34, Brake = 75, CoastDrag = 6, Jerk = 6,        -- Jerk: độ mượt khi đạp ga/phanh
+		TurnSlow = 7, TurnFast = 2.4,                           -- rad/s: càng nhanh bán kính cua càng rộng
+		TurnStiffness = 18, TurnDamping = 5.5,                  -- damping thấp = vượt lố nhiều hơn
+		Grip = 7, DriftGrip = 2.2, PathGrip = 9,                -- grip thấp = trượt nhiều
+		CornerAngle = 25, DriftAngle = 45, BrakeAngle = 90,     -- độ
+		AggressiveRange = 45, PredictMax = 0.9,
+		CruiseTime = {0.4, 1.2},
+		CoastChance = 0.12, RepositionChance = 0.3, RepositionOffset = 16, DecisionTime = {1.2, 2.8},
+		RecklessChance = 0.25,                                  -- tỉ lệ "mất lái": không chịu phanh trước tường
+		WeaveAngle = 22, Fluctuation = 0.08,
+		ScanInterval = 0.08, ScanTime = 0.5, ScanAngle = 35, Radius = 2,
+		SlamSpeed = 30,                                         -- tông tường nhanh hơn mức này mới slam
+		LostSightDelay = 0.35,
+	}
+	for k, v in pairs(getgenv().RushMovementConfig or {}) do M[k] = v end
+	TPath.MOVE = M
+
+	local function Yaw(v) return math.atan2(v.X, v.Z) end
+	local function Dir(a) return Vector3.new(math.sin(a), 0, math.cos(a)) end
+	local function Wrap(a) return (a + math.pi) % (math.pi * 2) - math.pi end
+	local function Range(t) return t[1] + math.random() * (t[2] - t[1]) end
+
+	-- raycast bỏ qua vật tàng hình
+	local function Solid(origin, delta, params)
+		local finish = origin + delta
+		for _ = 1, 10 do
+			local r = workspace:Raycast(origin, finish - origin, params)
+			if not r or r.Instance.Transparency < 1 then return r end
+			params:AddToFilter(r.Instance)
+		end
+		return nil
+	end
+
+	local function NewDrive(model, pos)
+		local look = model:GetPivot().LookVector
+		local yaw = Yaw(look)
+		local floor = FloorAt(pos, Params(model))
+		local now = os.clock()
+		return {
+			speed = 0, acc = 0, heading = yaw, velYaw = yaw, yawRate = 0,
+			grip = M.Grip, mode = "Cruising", seed = math.random() * 100,
+			hover = math.clamp(floor and pos.Y - floor.Y or 3, 2, 6),
+			cruiseUntil = now + Range(M.CruiseTime), nextDecision = now + Range(M.DecisionTime),
+			coastUntil = 0, reposUntil = 0, side = 1, nextScan = 0, free = math.huge, avoid = 0,
+		}
+	end
+
+	-- Một bước lái. aim = nil nghĩa là phanh dần. Trả về RaycastResult nếu tông mạnh vào tường
+	function TPath.Drive(model, state, aim, dt, opts)
+		dt = math.min(dt, 1 / 20) -- chống giật khi lag
+		local pos = model:GetPivot().Position
+		local d = state.drive
+		if not d then d = NewDrive(model, pos) state.drive = d end
+		local now = os.clock()
+		local params = Params(model)
+		params.RespectCanCollide = not (opts and opts.direct)
+
+		local want, cap, grip = d.heading, 0, M.Grip
+		local angle, dist = 0, 0
+		if aim then
+			local flat = Flat(pos, aim)
+			dist = flat.Magnitude
+			if dist > 0.05 then want = Yaw(flat) end
+
+			if opts.direct then
+				-- thỉnh thoảng đổi ý: thả trôi, vòng sang bên, hoặc liều không phanh
+				if now >= d.nextDecision then
+					d.nextDecision = now + Range(M.DecisionTime)
+					d.reckless = math.random() < M.RecklessChance
+					local roll = math.random()
+					if roll < M.CoastChance then
+						d.coastUntil = now + 0.25 + math.random() * 0.35
+					elseif roll < M.CoastChance + M.RepositionChance and dist > 35 then
+						d.side = math.random() < 0.5 and -1 or 1
+						local offset = Dir(want + math.pi / 2) * d.side * M.RepositionOffset
+						if not Solid(pos, Flat(pos, aim + offset), params) then
+							d.reposUntil = now + 0.5 + math.random() * 0.6
+						end
+					end
+				end
+				if now < d.reposUntil and dist > 25 then
+					want = Yaw(Flat(pos, aim + Dir(want + math.pi / 2) * d.side * M.RepositionOffset))
+				end
+				-- đường cong lượn, tắt dần khi tới gần mục tiêu
+				local far = math.clamp((dist - 14) / 40, 0, 1)
+				want += math.noise(now * 0.6, d.seed) * 2 * math.rad(M.WeaveAngle) * far
+			end
+
+			angle = math.abs(Wrap(want - d.heading))
+
+			-- quét 3 tia phía trước (giãn cách để đỡ tốn raycast)
+			if now >= d.nextScan then
+				d.nextScan = now + M.ScanInterval
+				local len = math.min(d.speed * M.ScanTime + 5, dist + M.Radius)
+				local function Free(off)
+					local r = Solid(pos, Dir(d.velYaw + off) * len, params)
+					return r and (r.Position - pos).Magnitude or math.huge
+				end
+				d.free, d.avoid = Free(0), 0
+				if d.free < len then
+					local a = math.rad(M.ScanAngle)
+					local l, r = Free(a), Free(-a)
+					if math.max(l, r) > d.free then d.avoid = l > r and a or -a end
+				end
+			end
+			want += d.avoid
+
+			-- chọn hành vi
+			local mode
+			if now < d.cruiseUntil and dist > 20 then mode, cap = "Cruising", M.CruiseSpeed
+			elseif angle > math.rad(M.BrakeAngle) then mode, cap = "Braking", M.CornerSpeed * 0.6
+			elseif angle > math.rad(M.DriftAngle) and d.speed > M.CornerSpeed then
+				mode, cap, grip = "Drifting", M.MaxSpeed * 0.75, M.DriftGrip
+			elseif angle > math.rad(M.CornerAngle) then mode, cap = "Cornering", M.CornerSpeed * 1.6
+			elseif now < d.reposUntil then mode, cap = "Repositioning", M.MaxSpeed * 0.8
+			elseif dist < M.AggressiveRange then mode, cap = "AggressiveChase", M.AggressiveSpeed
+			else mode, cap = "Acceleration", M.MaxSpeed end
+
+			if not opts.direct then grip = math.max(grip, M.PathGrip) end
+			if dist < 10 then grip = math.max(grip, M.PathGrip) end
+			if opts.limit then cap = math.min(cap, opts.limit) end
+			if d.free < math.huge and not (opts.direct and d.reckless) then
+				local wall = math.sqrt(M.CornerSpeed ^ 2 + 2 * M.Brake * math.max(d.free - 4, 0))
+				if wall < cap then cap, mode = wall, "Braking" end
+			end
+			cap *= 1 + math.noise(now * 1.3, d.seed + 7) * 2 * M.Fluctuation
+			d.mode = mode
+		else
+			d.mode = "Braking"
+		end
+		model:SetAttribute("MoveMode", d.mode)
+
+		-- ga / phanh / thả trôi
+		local wantAcc = math.clamp((cap - d.speed) * 3, -M.Brake, M.Accel)
+		if aim and now < d.coastUntil then wantAcc = -M.CoastDrag end
+		d.acc += (wantAcc - d.acc) * (1 - math.exp(-M.Jerk * dt))
+		d.speed = math.max(d.speed + d.acc * dt, 0)
+
+		-- xoay thân có giảm chấn (hơi vượt lố rồi sửa lại)
+		local maxTurn = M.TurnSlow + (M.TurnFast - M.TurnSlow) * math.clamp(d.speed / M.MaxSpeed, 0, 1)
+		local err = Wrap(want - d.heading)
+		d.yawRate += (err * M.TurnStiffness - d.yawRate * M.TurnDamping) * dt
+		d.yawRate = math.clamp(d.yawRate, -maxTurn, maxTurn)
+		d.heading = Wrap(d.heading + d.yawRate * dt)
+
+		-- hướng đi thật trễ sau hướng mặt => trượt/drift
+		d.grip += (grip - d.grip) * (1 - math.exp(-8 * dt))
+		d.velYaw = Wrap(d.velYaw + Wrap(d.heading - d.velYaw) * (1 - math.exp(-d.grip * dt)))
+
+		local move = Dir(d.velYaw) * d.speed * dt
+		if move.Magnitude > 0.001 then
+			local r = Solid(pos, move + move.Unit * M.Radius, params)
+			if r then
+				local n = Vector3.new(r.Normal.X, 0, r.Normal.Z)
+				n = n.Magnitude > 0.01 and n.Unit or -move.Unit
+				local impact = -Dir(d.velYaw):Dot(n) * d.speed
+				if opts.direct and impact >= M.SlamSpeed then
+					d.speed, d.acc, d.yawRate = 0, 0, 0
+					return r
+				end
+				-- va nhẹ: trượt dọc tường, mất bớt đà
+				local vel = Dir(d.velYaw) * d.speed
+				vel -= n * math.min(vel:Dot(n), 0)
+				d.speed = vel.Magnitude * 0.9
+				if d.speed > 0.01 then d.velYaw = Yaw(vel) end
+				move = vel * dt
+				if move.Magnitude > 0.001 and Solid(pos, move + move.Unit * M.Radius, params) then
+					move, d.speed = Vector3.zero, 0
+				end
+			end
+		end
+
+		local newPos = pos + move
+		local floor = FloorAt(newPos, params)
+		local y = floor and floor.Y + d.hover
+		if not y or math.abs(y - pos.Y) > 8 then y = aim and aim.Y or pos.Y end
+		newPos = Vector3.new(newPos.X, pos.Y + math.clamp((y - pos.Y) * math.min(dt * 8, 1), -40 * dt, 40 * dt), newPos.Z)
+		model:PivotTo(CFrame.lookAt(newPos, newPos + Dir(d.heading)))
+		return nil
+	end
+
 	-- true = frame này đang pathfinding, false = đã thấy người chơi (để entity bay)
 	function TPath.Step(model, char, hrp, state, dt)
 		local pos = model:GetPivot().Position
@@ -1667,11 +1852,16 @@ do
 			state.tp = tp
 		end
 
-		if os.clock() < tp.waitUntil then return true end
+		-- "ngập ngừng": vẫn trôi theo đà và phanh dần thay vì đứng khựng
+		if os.clock() < tp.waitUntil then
+			TPath.Drive(model, state, nil, dt, {})
+			return true
+		end
 
-		if tp.path and (hrp.Position - tp.planPos).Magnitude > CFG.Repath then tp.path = nil end
+		-- đường cũ vẫn dùng trong lúc tính đường mới để không mất đà
+		local stale = tp.path and (hrp.Position - tp.planPos).Magnitude > CFG.Repath
 
-		if not tp.path then
+		if not tp.path or stale then
 			if not tp.busy and os.clock() >= tp.nextPlan then
 				tp.busy = true
 				local planPos = hrp.Position
@@ -1686,7 +1876,10 @@ do
 					end
 				end)
 			end
-			return true
+			if not tp.path then
+				TPath.Drive(model, state, nil, dt, {})
+				return true
+			end
 		end
 
 		-- Cắt góc
@@ -1702,31 +1895,26 @@ do
 			return true
 		end
 
+		local M = TPath.MOVE
 		local flat = Flat(pos, wp.Position)
-		tp.speed = math.min(tp.speed + CFG.Accel * dt, CFG.Speed)
-		local len = tp.speed * dt
-		local newPos
-		if flat.Magnitude <= len then
-			newPos = Vector3.new(wp.Position.X, pos.Y, wp.Position.Z)
+		local d = state.drive
+		if flat.Magnitude <= math.max(2.5, (d and d.speed or 0) * 0.12) then
 			tp.idx += 1
-		else
-			newPos = pos + flat.Unit * len
 		end
 
-		local ground = FloorAt(newPos, params)
-		if ground then
-			local y = newPos.Y + (ground.Y + hover - newPos.Y) * math.min(dt * 10, 1)
-			newPos = Vector3.new(newPos.X, y, newPos.Z)
+		-- phanh trước khúc cua, càng gấp càng chậm
+		local limit = M.PathSpeed
+		local after = tp.path[tp.idx + 1]
+		if after then
+			local a, b = flat, Flat(wp.Position, after.Position)
+			if a.Magnitude > 0.1 and b.Magnitude > 0.1 then
+				local turn = math.acos(math.clamp(a.Unit:Dot(b.Unit), -1, 1))
+				local corner = M.PathSpeed + (M.CornerSpeed - M.PathSpeed) * math.clamp(turn / 1.6, 0, 1)
+				limit = math.min(limit, math.sqrt(corner ^ 2 + 2 * M.Brake * 0.6 * flat.Magnitude))
+			end
 		end
-
-		local look = model:GetPivot().LookVector
-		local face = Vector3.new(look.X, 0, look.Z)
-		if flat.Magnitude > 0.1 then face = face:Lerp(flat.Unit, math.min(dt * 10, 1)) end
-		if face.Magnitude > 0.01 then
-			model:PivotTo(CFrame.lookAt(newPos, newPos + face))
-		else
-			model:PivotTo(model:GetPivot().Rotation + newPos)
-		end
+		TPath.Drive(model, state, wp.Position, dt, {limit = limit})
+		local newPos = model:GetPivot().Position
 
 		-- Chống kẹt
 		tp.stuck += dt
@@ -2152,6 +2340,7 @@ end)
 local function ResetMotion()
 	state.lerpChase, state.pathChase, state.fly = false, false, false
 	state.chasePath, state.pathIdx, state.flyAt, state.flyDir = nil, 1, nil, nil
+	state.drive, state.lostAt, state.seenPos = nil, nil, nil
 		state.tp = nil
 end
 
@@ -2199,6 +2388,7 @@ local function HideSequence(hrp)
 	SetChaseSounds(model, false)
 
 	local result = ApproachHidden()
+	state.drive = nil -- đã đứng lại ở tủ, bỏ đà cũ
 	if result ~= "reached" then
 		SetChaseSounds(model, true)
 		return false
@@ -2275,7 +2465,20 @@ local function ChaseStep(dt, hrp)
 		return
 	end
 
-	-- đang không bay thì kiểm tra có cần đi vòng không
+	local M = TPath.MOVE
+
+	-- mất tầm nhìn: còn lao theo đà một chút rồi mới tìm đường vòng
+	if state.fly and now >= (state.nextSight or 0) then
+		state.nextSight = now + 0.15
+		if TPath.CanSee(model, char) then
+			state.lostAt, state.seenPos = nil, hrp.Position
+		else
+			state.lostAt = state.lostAt or now
+			if now - state.lostAt > M.LostSightDelay then state.fly = false end
+		end
+	end
+
+	-- đang không lao thẳng thì kiểm tra có cần đi vòng không
 	if not state.fly then
 		if TPath.Step(model, char, hrp, state, dt) then
 			state.flyAt = nil
@@ -2285,34 +2488,29 @@ local function ChaseStep(dt, hrp)
 	end
 
 	state.flyAt = state.flyAt or now
-	if not state.fly and now >= state.flyAt and dist > 0.01 then
-		state.flyDir = (hrp.Position - pivot.Position).Unit
-		state.fly = true
-	end
-	if not state.fly then return end
-
-	local dir = state.flyDir
-	local step = dir * 45 * dt
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.FilterDescendantsInstances = {model}
-
-	local result
-	local origin, remain = pivot.Position, step
-	for _ = 1, 30 do
-		result = workspace:Raycast(origin, remain, params)
-		if not result then break end
-		if result.Instance.Transparency < 1 then break end
-		params:AddToFilter(result.Instance)
-		origin = result.Position + dir * 0.01
-		remain = step - (origin - pivot.Position)
-		if remain:Dot(dir) <= 0 then
-			result = nil
-			break
+	if not state.fly then
+		if now < state.flyAt then
+			TPath.Drive(model, state, nil, dt, {})
+			return
 		end
+		state.fly, state.lostAt, state.seenPos = true, nil, hrp.Position
 	end
 
-	if result and result.Instance.Transparency < 1 then
+	-- đoán vị trí người chơi sẽ tới (đón đầu)
+	local aim = state.lostAt and state.seenPos or hrp.Position
+	if not state.lostAt then
+		local v = hrp.AssemblyLinearVelocity
+		local speed = math.max(state.drive and state.drive.speed or 0, 25)
+		local lead = math.clamp(dist / speed, 0, M.PredictMax) * math.clamp((dist - 6) / 20, 0, 1)
+		local predicted = aim + Vector3.new(v.X, 0, v.Z) * lead
+		local params = RaycastParams.new()
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		params.FilterDescendantsInstances = {model, char}
+		params.RespectCanCollide = true
+		if not workspace:Raycast(aim, predicted - aim, params) then aim = predicted end
+	end
+
+	if TPath.Drive(model, state, aim, dt, {direct = true}) then
 		state.fly = false
 		slamCount += 1
 		local k = slamCount * 1000 + me % 1000
@@ -2321,9 +2519,6 @@ local function ChaseStep(dt, hrp)
 		send("slam", k)
 		Slam(k)
 		CWait(rng:NextNumber(1.5, 2))
-	else
-		local pos = pivot.Position + step
-		model:PivotTo(CFrame.lookAt(pos, pos + dir))
 	end
 end
 
@@ -2386,9 +2581,14 @@ local function RunChase()
 			if netPos then
 				local pivot = model:GetPivot()
 				local pos = pivot.Position:Lerp(netPos, math.min(dt * 8, 1))
-				local hrp = RootOf(owner)
-				if hrp and (hrp.Position - pos).Magnitude > 0.1 then
-					model:PivotTo(CFrame.lookAt(pos, hrp.Position))
+				local gap = netPos - pivot.Position
+				local flat = Vector3.new(gap.X, 0, gap.Z)
+				local look = Vector3.new(pivot.LookVector.X, 0, pivot.LookVector.Z)
+				if flat.Magnitude > 0.5 and look.Magnitude > 0.01 then
+					look = look.Unit:Lerp(flat.Unit, math.min(dt * 6, 1))
+				end
+				if look.Magnitude > 0.01 then
+					model:PivotTo(CFrame.lookAt(pos, pos + look))
 				else
 					model:PivotTo(pivot.Rotation + pos)
 				end
