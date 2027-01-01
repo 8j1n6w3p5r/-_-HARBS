@@ -1,0 +1,4069 @@
+
+--[[
+
+
+---
+
+\ \    / /         ()          ( )     |  |     | | () |          / |                                      \ \    / / \
+\ \  / /   _ _ __  ___  ___   |/ ___  | |   _ __ | | | | _   _  | (  _ __   __ ___      ___ __   ___ _ __   \ \  / /   ) |
+\ / / | | | ' | \ / / | | | / | |  | | ' | | | | | | |  _ | ' \ / ` \ \ /\ / / ' \ / _ \ '|   \ / /   / /
+\  /| || | | | | |>  <| || | _ \ | || | | | || | || || |  ) | |) | (| |\ V  V /| | | |  / |       \  /   / /
+/  , || ||//,| |/ ||| |||||, | |/| ./ ,| // || ||||        /   ||
+/ |                                                   / |        | |
+|/                                                   |/         ||
+]]--
+-- jppd
+-- ===== SYNC (https://hc-sync.onrender.com) =====
+local Sync = { SERVER = "https://hc-sync.onrender.com", current = 0 }
+do
+	local HttpService = game:GetService("HttpService")
+	local JOB = game.JobId ~= "" and game.JobId or "studio"
+
+	local function Hash(text)
+		local h = 7
+		for i = 1, #text do
+			h = (h * 31 + string.byte(text, i)) % 2147483647
+		end
+		return h
+	end
+
+	function Sync.Rng(seed, label)
+		return Random.new(((seed or Sync.current) + Hash(label)) % 2147483647)
+	end
+
+	function Sync.PosKey(v)
+		return string.format("%.0f,%.0f,%.0f", v.X, v.Y, v.Z)
+	end
+
+	local function Get(path, params)
+		local url = Sync.SERVER .. path .. "?n=" .. HttpService:GenerateGUID(false)
+		for k, v in pairs(params) do
+			url ..= "&" .. k .. "=" .. HttpService:UrlEncode(tostring(v))
+		end
+		local ok, data = pcall(function()
+			return HttpService:JSONDecode(game:HttpGet(url))
+		end)
+		return ok and data or nil
+	end
+
+	-- seed chung; server thả mọi máy cùng lúc (~1.5s). Quá 6s thì dùng seed dự phòng
+	function Sync.Seed(key)
+		local done, seed = false, nil
+		task.spawn(function()
+			local data = Get("/m/sync", {room = JOB, key = key})
+			seed = data and data.seed
+			done = true
+		end)
+		local start = os.clock()
+		while not done and os.clock() - start < 6 do
+			task.wait()
+		end
+		if not seed then
+			warn("[Sync] Không lấy được seed, dùng seed dự phòng")
+			seed = Hash(JOB .. "|" .. key)
+		end
+		Sync.current = seed
+		return seed
+	end
+
+	-- vị trí nén thành 1 số (3 x 17 bit, chính xác 0.5 stud)
+	function Sync.Pack(v)
+		local function c(a) return math.clamp(math.floor(a * 2 + 0.5) + 65536, 0, 131071) end
+		return string.format("%.0f", c(v.X) * 17179869184 + c(v.Y) * 131072 + c(v.Z))
+	end
+
+	function Sync.Unpack(n)
+		local x = math.floor(n / 17179869184)
+		local y = math.floor(n / 131072) % 131072
+		local z = n % 131072
+		return Vector3.new(x - 65536, y - 65536, z - 65536) / 2
+	end
+
+	-- kênh sự kiện của một entity
+	function Sync.Channel(id, alive, onEvent)
+		local room = JOB .. "|rush"
+		local token = HttpService:GenerateGUID(false):sub(1, 8)
+
+		local function send(name, arg)
+			task.spawn(Get, "/m/door/set", {room = room, token = token, spot = id .. "|" .. name, state = "open", arg = arg})
+		end
+
+		task.spawn(function()
+			local after, epoch, first = 0, nil, true
+			while alive() do
+				-- token khác token gửi để nhận cả sự kiện của mình, đúng thứ tự server
+				local data = Get("/m/door/poll", {room = room, token = token .. "L", after = after})
+				if not data then
+					task.wait(1)
+					continue
+				end
+				if epoch and data.epoch ~= epoch then
+					epoch, after, first = data.epoch, 0, true
+					continue
+				end
+				epoch, after = data.epoch, data.seq
+				for _, e in ipairs(data.items) do
+					local p = string.split(e.spot, "|")
+					if p[1] == id then
+						onEvent(p[2], e.arg, tonumber(p[3]), first)
+					end
+				end
+				first = false
+			end
+		end)
+
+		return send
+	end
+end
+
+-- kiểm tra nội dung có phải mp3 thật không (header ID3 hoặc frame sync 0xFF)
+local function isMp3(data)
+	return type(data) == "string" and #data > 200
+		and (data:sub(1, 3) == "ID3" or data:byte(1) == 0xFF)
+end
+
+local function GetGitSound(GithubSnd, SoundName)
+	local file = SoundName .. ".mp3"
+	local usable = false
+
+	-- cache đã có và hợp lệ thì dùng luôn
+	if isfile(file) then
+		local ok, data = pcall(readfile, file)
+		usable = ok and isMp3(data)
+	end
+
+	-- cache không dùng được thì tải lại, chỉ lưu khi đúng là mp3
+	if not usable then
+		local ok, data = pcall(game.HttpGet, game, GithubSnd)
+		if ok and isMp3(data) then
+			writefile(file, data)
+			usable = true
+		else
+			warn("[GetGitSound] Không tải được âm thanh: " .. SoundName .. " (" .. tostring(GithubSnd) .. ")")
+		end
+	end
+
+	local sound = Instance.new("Sound")
+	sound.SoundId = usable and (getcustomasset or getsynasset)(file) or ""
+	return sound
+end
+
+local break1Sound = GetGitSound("https://github.com/lynguyen26031993-design/-u/raw/refs/heads/main/break1.mp3?raw=true", "kvlldkxkcjjcfj")
+local break2Sound = GetGitSound("https://github.com/lynguyen26031993-design/-u/raw/refs/heads/main/break2.mp3?raw=true", "jvkldkkjxjfjf")
+local break3Sound = GetGitSound("https://github.com/lynguyen26031993-design/-u/raw/refs/heads/main/break3.mp3?raw=true", "ppcodkdjjcjjx")
+local break4Sound = GetGitSound("https://github.com/lynguyen26031993-design/-u/raw/refs/heads/main/break4.mp3?raw=true", "jvjkdkdkcjcjjdj")
+
+if getgenv().RushSPawner then return getgenv().RushSPawner end
+
+loadstring(game:HttpGet("https://raw.githubusercontent.com/RegularVynixu/Utilities/main/Functions.lua"))()
+
+-- \ Services // --
+
+local CollectionService = game:GetService("CollectionService")
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+
+local RealTweenService = game:GetService("TweenService")
+local AllTweens = setmetatable({}, {__mode = "k"})
+
+-- Proxy: mọi TweenService:Create(...) của script đều được ghi nhận để pause được
+local TweenService = setmetatable({}, {
+	__index = function(_, key)
+		if key == "Create" then
+			return function(_, ...)
+				local tw = RealTweenService:Create(...)
+				AllTweens[tw] = true
+				return tw
+			end
+		end
+		local v = RealTweenService[key]
+		if typeof(v) == "function" then
+			return function(_, ...)
+				return v(RealTweenService, ...)
+			end
+		end
+		return v
+	end
+})
+
+local CeaseActive = false
+local CeaseToken = 0
+local Tracked = setmetatable({}, {__mode = "k"})
+local PausedTweens = {}
+local Saved = { Sound = {}, Particle = {}, Track = {} }
+
+local function TrackInstance(inst)
+	if inst then Tracked[inst] = true end
+	return inst
+end
+
+-- Các hàm wait "biết đóng băng" (thời gian lúc freeze KHÔNG bị tính)
+local function CHeartbeat()
+	local dt = RunService.Heartbeat:Wait()
+	if CeaseActive then
+		repeat RunService.Heartbeat:Wait() until not CeaseActive
+		return 1 / 60
+	end
+	return dt
+end
+
+local function CRender()
+	local dt = RunService.RenderStepped:Wait()
+	if CeaseActive then
+		repeat RunService.Heartbeat:Wait() until not CeaseActive
+		return 1 / 60
+	end
+	return dt
+end
+
+local function CWait(t)
+	if not t or t <= 0 then
+		CHeartbeat()
+		return true
+	end
+	local elapsed = 0
+	while elapsed < t do
+		elapsed += CHeartbeat()
+	end
+	return true
+end
+
+local function CDelay(t, fn, ...)
+	local args = table.pack(...)
+	task.spawn(function()
+		CWait(t)
+		fn(table.unpack(args, 1, args.n))
+	end)
+end
+
+-- \ Variables // --
+
+local ROOT = "https://github.com/RegularVynixu/DOORS-Entity-Spawner-V2/raw/main"
+
+local LocalPlayer = Players.LocalPlayer
+local Character = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+local Humanoid = Character:WaitForChild("Humanoid")
+local RootPart = Character.PrimaryPart or Character:FindFirstChildWhichIsA("BasePart", true)
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+local Camera = workspace.CurrentCamera
+local CameraShaker = require(ReplicatedStorage:WaitForChild("CameraShaker"))
+
+local spawnShake = CameraShaker.new(Enum.RenderPriority.Camera.Value, function(shakeCf)
+Camera.CFrame = Camera.CFrame * shakeCf
+end)
+
+spawnShake:Start()
+local Remotes = ReplicatedStorage:WaitForChild("RemotesFolder") :: Folder
+local GameStats = ReplicatedStorage:WaitForChild("GameStats") :: Folder
+local CurrentRooms = workspace:WaitForChild("CurrentRooms") :: Folder
+
+local Assets = {
+Repentance = LoadCustomInstance(ROOT.."/Assets/Repentance.rbxm"),
+Earthquake = LoadCustomInstance(ROOT.."/Assets/Earthquake.rbxm")
+}
+local Modules = {
+Module_Events = require(ReplicatedStorage.ModulesClient.Module_Events :: ModuleScript),
+Main_Game = require(PlayerGui.MainUI.Initiator.Main_Game :: ModuleScript)
+}
+local Storage = {
+Ambient = {},
+DeathTypes = {
+["Yellow"] = {"yellow", "curious"},
+["Blue"] = {"blue", "guiding"}
+},
+CrucifixTypes = {
+["guiding"] = { Color = Color3.fromRGB(137, 207, 255) },
+["curious"] = { Color = Color3.fromRGB(255, 227, 137) }
+}
+}
+
+local CONST = {
+BASE_ENTITY_SPEED = 65,
+ATTR = {
+ENTITY = {
+Running = false,
+CustomEntity = true,
+Paused = false,
+BeingBanished = false,
+Despawning = false,
+Damage = true,
+LastEnteredRoom = -1
+},
+PLAYER = {
+SpawnProtection = 5
+}
+},
+DEFAULT = {
+CONFIG = {
+Entity = {
+Name = "Template Entity",
+Asset = "https://github.com/RegularVynixu/Utilities/raw/refs/heads/main/Doors/Entity%20Spawner/Assets/Entities/Rush.rbxm",
+HeightOffset = 0
+},
+Movement = {
+Speed = 100,
+Delay = 2,
+Reversed = false
+},
+Damage = {
+Enabled = true,
+Range = 40,
+Amount = 125,
+IgnoreHiding = false
+},
+Rebounding = {
+Enabled = true,
+Type = "Ambush", -- "Blitz"
+Min = 2,
+Max = 4,
+Delay = 2
+},
+Lights = {
+Flicker = {
+Enabled = true,
+Duration = 1
+},
+Shatter = true,
+Repair = false
+},
+Earthquake = {
+Enabled = true
+},
+CameraShake = {
+Enabled = true,
+Values = {1.5, 20, 0.1, 1}, -- Magnitude, Roughness, FadeIn, FadeOut
+Range = 100
+},
+Crucifixion = {
+Type = "Guiding", -- "Curious"
+Enabled = true,
+Range = 40,
+Resist = false,
+Break = true
+},
+Death = {
+Type = "Guiding", -- "Curious"
+Hints = {"Death", "Hints", "Go", "Here"},
+Cause = ""
+}
+},
+DEBUG = {
+OnSpawned = function() end,
+OnStartMoving = function() end,
+OnReachedNode = function() end,
+OnEnterRoom = function() end,
+OnLookAt = function() end,
+OnRebounding = function() end,
+OnDespawning = function() end,
+OnDespawned = function() end,
+OnDamagePlayer = function() end,
+CrucifixionOverwrite = nil
+}
+}
+}
+
+local Module = {
+ActiveEntities = {}
+}
+
+local FREEZE_INFO = TweenInfo.new(0.5, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
+local RESUME_INFO = TweenInfo.new(0.8, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
+
+local function TweenNumber(from, to, info, callback)
+	local v = Instance.new("NumberValue")
+	v.Value = from
+	v.Changed:Connect(callback)
+	local tw = RealTweenService:Create(v, info, {Value = to})
+	tw.Completed:Connect(function()
+		v:Destroy()
+	end)
+	tw:Play()
+end
+
+local function CollectTargets()
+	local roots = {}
+	for _, e in next, Module.ActiveEntities do
+		if e.Model then roots[#roots + 1] = e.Model end
+	end
+	if Assets.Earthquake then roots[#roots + 1] = Assets.Earthquake end
+	for inst in next, Tracked do
+		roots[#roots + 1] = inst
+	end
+
+	local sounds, particles, tracks = {}, {}, {}
+	local function scan(i)
+		if i:IsA("Sound") then
+			sounds[i] = true
+		elseif i:IsA("ParticleEmitter") then
+			particles[i] = true
+		elseif i:IsA("Animator") then
+			for _, tr in next, i:GetPlayingAnimationTracks() do
+				tracks[tr] = true
+			end
+		end
+	end
+
+	for _, r in ipairs(roots) do
+		scan(r)
+		for _, d in next, r:GetDescendants() do
+			scan(d)
+		end
+	end
+	return sounds, particles, tracks
+end
+
+local function ApplyCease()
+	CeaseActive = true
+	CeaseToken += 1
+
+	-- 1) Pause mọi tween của script (crucifix, lights, ...)
+	for tw in next, AllTweens do
+		if tw.PlaybackState == Enum.PlaybackState.Playing then
+			tw:Pause()
+			PausedTweens[tw] = true
+		end
+	end
+
+	-- 2) Sound -> PlaybackSpeed 0, Particle -> TimeScale 0, Animation -> Speed 0
+	local sounds, particles, tracks = CollectTargets()
+
+	for s in next, sounds do
+		if Saved.Sound[s] == nil then Saved.Sound[s] = s.PlaybackSpeed end
+		RealTweenService:Create(s, FREEZE_INFO, {PlaybackSpeed = 0}):Play()
+	end
+
+	for p in next, particles do
+		if Saved.Particle[p] == nil then Saved.Particle[p] = p.TimeScale end
+		RealTweenService:Create(p, FREEZE_INFO, {TimeScale = 0}):Play()
+	end
+
+	for tr in next, tracks do
+		if Saved.Track[tr] == nil then Saved.Track[tr] = tr.Speed end
+		TweenNumber(tr.Speed, 0, FREEZE_INFO, function(val)
+			pcall(tr.AdjustSpeed, tr, val)
+		end)
+	end
+end
+
+local function ReleaseCease()
+	CeaseToken += 1
+	local token = CeaseToken
+
+	-- 1) Bật lại loop + resume tween đã pause
+	CeaseActive = false
+	for tw in next, PausedTweens do
+		PausedTweens[tw] = nil
+		pcall(tw.Play, tw)
+	end
+
+	-- 2) Tween mọi thứ về giá trị gốc (0.8s)
+	for s, orig in next, Saved.Sound do
+		pcall(function()
+			RealTweenService:Create(s, RESUME_INFO, {PlaybackSpeed = orig}):Play()
+		end)
+	end
+	for p, orig in next, Saved.Particle do
+		pcall(function()
+			RealTweenService:Create(p, RESUME_INFO, {TimeScale = orig}):Play()
+		end)
+	end
+	for tr, orig in next, Saved.Track do
+		local from = tr.Speed
+		TweenNumber(from, orig, RESUME_INFO, function(val)
+			pcall(tr.AdjustSpeed, tr, val)
+		end)
+	end
+
+	-- 3) Dọn bảng lưu sau khi xong (bỏ qua nếu giữa chừng bị freeze lại)
+	task.delay(0.9, function()
+		if token == CeaseToken and not CeaseActive then
+			Saved.Sound, Saved.Particle, Saved.Track = {}, {}, {}
+		end
+	end)
+end
+
+local CeaseWatcherRunning = false
+
+local function StartCeaseWatcher()
+	if CeaseWatcherRunning then return end
+	CeaseWatcherRunning = true
+
+	task.spawn(function()
+		while #Module.ActiveEntities > 0 do
+			local want = getgenv().CeaseStop == true
+			if want and not CeaseActive then
+				ApplyCease()
+			elseif not want and CeaseActive then
+				ReleaseCease()
+			end
+			RunService.Heartbeat:Wait() -- watcher dùng wait thật, KHÔNG đổi thành CHeartbeat
+		end
+
+		if CeaseActive then
+			ReleaseCease()
+		end
+		CeaseWatcherRunning = false
+	end)
+end
+
+
+-- \ Functions // --
+
+local function CloneTable(tbl: any): any
+local new = {}
+for key, value in next, tbl do
+if typeof(value) == "table" then
+new[key] = CloneTable(value)
+else
+new[key] = value
+end
+end
+return new
+end
+
+function ApplyConfigDefaults(tbl, defaults)
+local new = CloneTable(tbl)
+for key, value in next, defaults do
+if new[key] == nil then
+if typeof(value) == "table" then
+new[key] = CloneTable(value)
+else
+new[key] = value
+end
+
+elseif typeof(value) == "table" then
+if typeof(new[key]) ~= "table" then
+new[key] = {}
+end
+new[key] = ApplyConfigDefaults(new[key], value)
+end
+end
+return new
+
+end
+
+local function OnCharacterAdded(char: Model)
+LastRespawn = tick()
+
+Character = char
+Humanoid = char:WaitForChild("Humanoid")
+RootPart = char.PrimaryPart or char:FindFirstChildWhichIsA("BasePart")
+
+Modules.Main_Game = require(PlayerGui:WaitForChild("MainUI").Initiator.Main_Game :: ModuleScript)
+
+end
+
+local function GetCurrentRoom(latest: boolean): Model?
+if latest then
+return CurrentRooms:GetChildren()[#CurrentRooms:GetChildren()]
+end
+return CurrentRooms:FindFirstChild(LocalPlayer:GetAttribute("CurrentRoom"))
+end
+
+local function GetRoomAtPoint(vector3: Vector3): Model?
+local whitelist = {}
+for _, room in next, CurrentRooms:GetChildren() do
+local p = room:FindFirstChild(room.Name)
+if p then
+whitelist[#whitelist + 1] = p
+end
+end
+
+if #whitelist > 0 then
+local params = RaycastParams.new()
+params.FilterType = Enum.RaycastFilterType.Include
+params.FilterDescendantsInstances = whitelist
+params.CollisionGroup = "BaseCheck"
+
+local result = workspace:Raycast(vector3, Vector3.new(0, -100, 0), params)    
+if result then    
+	for _, room in next, CurrentRooms:GetChildren() do    
+		if result.Instance.Parent == room then    
+			return room    
+		end    
+	end    
+end
+
+end
+return
+
+end
+
+local function FixRoomLights(room: Model, seed: number?)
+local roomEntrance = room:FindFirstChild("RoomEntrance")
+if not roomEntrance then return end
+
+-- Clear shards
+for _, c in next, Camera:GetChildren() do
+if c.Name == "Piece" then
+c:Destroy()
+end
+end
+
+-- Set room ambient
+Modules.Module_Events.toggle(room, true, Storage.Ambient[room])
+
+-- Fix lights
+local stuff = {}
+for _, d in next, room:GetDescendants() do
+if d:IsA("Model") and (d.Name == "LightStand" or d.Name == "Chandelier") then
+table.insert(stuff, d)
+end
+end
+
+local random = Sync.Rng(seed, "lights|" .. room.Name)
+for _, v in next, stuff do
+if v:GetAttribute("Shattered") then
+local r1 = random:NextInteger(-10, 10) / 50
+local r2 = random:NextInteger(5, 20) / 100
+
+CDelay((roomEntrance.Position - v.PrimaryPart.Position).Magnitude / 150 + r1, function()    
+		local neon = v:FindFirstChild("Neon", true)    
+		for _, d in next, v:GetDescendants() do    
+			if d:IsA("Light") then    
+				TweenService:Create(d, TweenInfo.new(r2, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut), {    
+					Brightness = d:GetAttribute("OGBrightness")    
+				}):Play()    
+			elseif d:IsA("Sound") then    
+				TweenService:Create(d, TweenInfo.new(r2, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut), {    
+					Volume = d:GetAttribute("OGVolume")    
+				}):Play()    
+			end    
+		end    
+		if neon then    
+			neon.Transparency = 0.9    
+			neon.Material = Enum.Material.Neon    
+			TweenService:Create(neon, TweenInfo.new(r2, Enum.EasingStyle.Quart, Enum.EasingDirection.InOut), {    
+				Transparency = 0.2    
+			}):Play()    
+			CWait(r2)    
+		end    
+		v:SetAttribute("Shattered", nil)    
+	end)    
+end
+
+end
+
+end
+
+local function HasEquipped(name: string): boolean
+local tool = Character:FindFirstChildOfClass("Tool")
+if tool and (tool.Name == name or tool:HasTag(name)) then
+return true, tool
+end
+return false
+end
+
+local function CrucifixEntity(entity: any)
+local model = entity.Model
+local config = entity.Config
+
+local resist = config.Crucifixion.Resist
+
+-- \ Setup
+local entityPivot = model:GetPivot()
+
+local params = RaycastParams.new()
+params.FilterType = Enum.RaycastFilterType.Exclude
+params.FilterDescendantsInstances = {Character, model}
+
+local result = workspace:Raycast(entityPivot.Position, Vector3.new(0, -1000, 0), params)
+if not result then return end
+
+model:SetAttribute("BeingBanished", true)
+
+-- \ Variables
+local MainGame = require(PlayerGui.MainUI.Initiator.Main_Game :: ModuleScript)
+local CamShaker = MainGame.camShaker
+local TheShake = CamShaker:StartShake(5, 20, 2, Vector3.zero)
+
+local Repentance = Assets.Repentance:Clone()
+TrackInstance(Repentance)
+local Crucifix = Repentance.Crucifix
+local Handle = Crucifix.Handle
+local Pentagram = Repentance.Pentagram
+local EntityPart = Repentance.Entity
+local Sound = Handle[resist and "SoundFail" or "Sound"]
+
+-- \ Repentance setup
+Repentance:PivotTo(CFrame.new(result.Position))
+Crucifix:PivotTo(Character:GetPivot())
+EntityPart.CFrame = entityPivot
+Repentance.Parent = workspace
+Sound:Play()
+
+local function waitUntil(t: number)
+repeat CRender() until Sound.TimePosition >= t
+end
+
+local function fadeOut()
+for _, v in Pentagram:GetChildren() do
+if v.Name == "BeamFlat" then
+CDelay(v:GetAttribute("Delay") or 0, function()
+TweenService:Create(
+v,
+TweenInfo.new(1.5, Enum.EasingStyle.Sine, Enum.EasingDirection.In),
+{ Brightness = 0 }
+):Play()
+end)
+elseif v.Name == "BeamChain" then
+TweenService:Create(
+v,
+TweenInfo.new(1.5, Enum.EasingStyle.Sine, Enum.EasingDirection.In),
+{ Brightness = 0 }
+):Play()
+end
+end
+end
+
+-- \ Set pentagram color
+local Color = Storage.CrucifixTypes[config.Crucifixion.Type:lower()].Color
+
+for _, v in next, Repentance:QueryDescendants(".GiveMeColor") do
+if v:IsA("Light") or v:IsA("BasePart") then
+v.Color = Color	
+elseif v:IsA("ParticleEmitter") or v:IsA("Beam") then
+v.Color = ColorSequence.new({
+ColorSequenceKeypoint.new(0, Color),
+ColorSequenceKeypoint.new(1, Color)
+})
+end
+end
+
+-- \ Lock entity model to EntityPart
+task.spawn(function()
+if not resist then
+while EntityPart.Parent do
+model:PivotTo(EntityPart.CFrame)
+CRender()
+end
+model:Destroy()
+end
+end)
+
+-- \ Pentagram animation
+TweenService:Create(
+Pentagram.Circle,
+TweenInfo.new(2, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out),
+{ CFrame = Pentagram.Circle.CFrame - Vector3.new(0, 25, 0) }
+):Play()
+
+CDelay(2, Pentagram.Circle.Destroy, Pentagram.Circle)
+
+-- \ Crucifix hover
+Handle.BodyPosition.Position = (Character:GetPivot() * CFrame.new(1, 4, -6)).Position
+
+TweenService:Create(
+Handle.BodyAngularVelocity,
+TweenInfo.new(4, Enum.EasingStyle.Cubic, Enum.EasingDirection.In),
+{ AngularVelocity = Vector3.new(0, 40, 0) }
+):Play()
+
+CDelay(3, function()
+-- \ Break off shards
+for _, shard in next, Handle.Shards:GetChildren() do
+shard.CollisionGroup = "NoPlayer"
+shard.CanCollide = true
+shard.Weld:Destroy()
+shard.AssemblyAngularVelocity = Vector3.zero
+end
+end)
+
+if not resist then
+-- \ Start raising entity
+TweenService:Create(
+EntityPart,
+TweenInfo.new(3, Enum.EasingStyle.Elastic, Enum.EasingDirection.In),
+{ CFrame = EntityPart.CFrame + Vector3.new(0, 2, 0) }
+):Play()
+end
+
+-- \ Ritual animation
+task.spawn(function()
+waitUntil(2.625)
+
+TweenService:Create(    
+    Pentagram.Base.LightAttach.LightBright,    
+    TweenInfo.new(1.5, Enum.EasingStyle.Circular, Enum.EasingDirection.InOut),    
+    { Brightness = 5, Range = 40 }    
+):Play()    
+TweenService:Create(    
+    Handle.Light,    
+    TweenInfo.new(1.5, Enum.EasingStyle.Circular, Enum.EasingDirection.InOut),    
+    { Brightness = 11.25, Range = 30 }    
+):Play()    
+    
+CWait(1.5)    
+    
+TweenService:Create(Pentagram.Base.LightAttach.LightBright, TweenInfo.new(1.5, Enum.EasingStyle.Circular, Enum.EasingDirection.InOut), {    
+	Brightness = 0,    
+	Range = 0    
+}):Play()    
+TweenService:Create(Handle.Light, TweenInfo.new(1.5, Enum.EasingStyle.Circular, Enum.EasingDirection.InOut), {    
+	Brightness = 0,    
+	Range = 0    
+}):Play()    
+
+if not resist then    
+    -- \\ Big light things    
+    TweenService:Create(    
+        Handle.Light,    
+        TweenInfo.new(1, Enum.EasingStyle.Circular, Enum.EasingDirection.InOut),    
+        { Brightness = 15, Range = 40 }    
+    ):Play()    
+
+    TheShake:StartFadeOut(3)    
+    fadeOut()    
+
+    TweenService:Create(    
+        Handle.BodyAngularVelocity,    
+        TweenInfo.new(3, Enum.EasingStyle.Cubic, Enum.EasingDirection.Out),    
+        { AngularVelocity = Vector3.zero }    
+    ):Play()    
+end
+
+end)
+
+-- \ Crucifix actions
+if not resist then
+waitUntil(2.5)
+
+-- \\ Lower entity    
+TweenService:Create(    
+    EntityPart,    
+    TweenInfo.new(3, Enum.EasingStyle.Back, Enum.EasingDirection.In),    
+    { CFrame = EntityPart.CFrame - Vector3.new(0, 50, 0) }    
+):Play()    
+    
+-- \\ Mute entity sounds    
+for _, s in next, model:QueryDescendants("Sound") do    
+    if s:GetAttribute("VolumeIgnore") then continue end    
+
+    TweenService:Create(    
+        s,    
+        TweenInfo.new(3, Enum.EasingStyle.Back, Enum.EasingDirection.In),    
+        { Volume = 0 }    
+    ):Play()    
+end    
+
+waitUntil(6.75)
+
+else
+waitUntil(4)
+
+TweenService:Create(    
+    Handle.BodyAngularVelocity,    
+    TweenInfo.new(3, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),    
+    { AngularVelocity = Vector3.zero }    
+):Play()    
+TweenService:Create(    
+    Pentagram.Base.LightAttach.LightBright,    
+    TweenInfo.new(1.5, Enum.EasingStyle.Circular, Enum.EasingDirection.InOut),    
+    { Brightness = 0, Range = 0, Color = Color3.fromRGB(255, 116, 130) }    
+):Play()    
+TweenService:Create(    
+    Handle.Light,    
+    TweenInfo.new(1.5, Enum.EasingStyle.Circular, Enum.EasingDirection.InOut),    
+    { Brightness = 0, Range = 0, Color = Color3.fromRGB(255, 116, 130) }    
+):Play()    
+    
+TheShake:StartFadeOut(3)    
+
+-- \\ Fade pentagram to red    
+task.spawn(function()    
+	local color = Instance.new("Color3Value")    
+	color.Value = Color3.fromRGB(137, 207, 255)    
+
+	local tween = TweenService:Create(    
+        color,    
+        TweenInfo.new(0.5, Enum.EasingStyle.Sine),    
+        { Value = Color3.fromRGB(255, 116, 130) }    
+    )    
+	tween:Play()    
+
+	while tween.PlaybackState == Enum.PlaybackState.Playing do    
+		for _, d in next, Repentance:GetDescendants() do    
+			if d.ClassName == "Beam" then    
+				d.Color = ColorSequence.new({    
+                    ColorSequenceKeypoint.new(0, color.Value),    
+                    ColorSequenceKeypoint.new(1, color.Value)    
+                })    
+			elseif d.Name == "Glow" then    
+				d.Color = color.Value    
+			end    
+		end    
+		CWait()    
+	end    
+end)    
+
+waitUntil(9.625)
+
+end
+
+-- \ Crucifix glow explode
+TweenService:Create(
+Handle.Glow,
+TweenInfo.new(1),
+{ Size = Handle.Glow.Size * 3, Transparency = 1 }
+):Play()
+TweenService:Create(
+Pentagram.Base.LightAttach.LightBright,
+TweenInfo.new(1),
+{ Brightness = 0, Range = 0 }
+):Play()
+TweenService:Create(
+Handle.Light,
+TweenInfo.new(1),
+{ Brightness = 0, Range = 0 }
+):Play()
+
+if not resist then
+Handle.ExplodeParticle:Emit(Sync.Rng(nil, "crucifix"):NextInteger(20, 30))
+CamShaker:ShakeOnce(7.5, 7.5, 0.25, 1.5)
+else
+model:SetAttribute("BeingBanished", false)
+model:SetAttribute("Paused", false)
+fadeOut()
+end
+
+CDelay(5, Repentance.Destroy, Repentance)
+
+end
+
+local function IsPlayerProtected(): boolean
+return (tick() - LastRespawn) <= LocalPlayer:GetAttribute("SpawnProtection")
+end
+
+local function DamagePlayer(entity: any)
+if Humanoid.Health <= 0 or IsPlayerProtected() then return end
+
+local config = entity.Config
+local newHealth = math.clamp(Humanoid.Health - config.Damage.Amount, 0, Humanoid.MaxHealth)
+
+-- Update health
+Humanoid.Health = newHealth
+task.spawn(entity.RunCallback, entity, "OnDamagePlayer", newHealth)
+
+if newHealth == 0 then
+-- Death hints
+if #config.Death.Hints > 0 then
+PlayerGui.MainUI.Death:GetPropertyChangedSignal("Visible"):Wait()
+
+-- Get death type    
+    local colour;    
+    for name, values in next, Storage.DeathTypes do    
+        if table.find(values, config.Death.Type:lower()) then    
+            colour = name    
+        end    
+    end    
+    if not colour then    
+        for _, c in next, PlayerGui.MainUI.Initiator.Main_Game.Health.Music:GetChildren() do    
+            if c.Name:lower() == config.Death.Type:lower() then    
+                colour = c.Name    
+            end    
+        end    
+    end    
+    if not colour then    
+        colour = "Blue"    
+    end    
+        
+    -- Set death hints and type (thanks oogy)    
+    if firesignal then    
+        firesignal(Remotes.DeathHint.OnClientEvent, config.Death.Hints, colour)    
+    else    
+        warn(debug.traceback("function 'firesignal' not supported by exploit, ignoring death hints"))    
+    end    
+end    
+
+-- Set death cause    
+local cause = config.Death.Cause    
+if typeof(cause) ~= "string" or cause ~= "" then    
+    cause = config.Entity.Name    
+end    
+GameStats["Player_".. LocalPlayer.Name].Total.DeathCause.Value = cause
+
+end
+
+end
+
+local function GetNodesFromRoom(room: Model, reversed: boolean): { BasePart }
+local nodes = {}
+local roomEntrance = room:FindFirstChild("RoomEntrance")
+if roomEntrance then
+
+local n = roomEntrance:Clone()
+n.Name = "0"
+n:SetAttribute("IsRoomEntrance", true)
+n:SetAttribute("RoomName", room.Name)
+n.CFrame -= Vector3.new(0, 3, 0)
+nodes[1] = n
+
+end
+
+local nodesFolder = room:FindFirstChild("PathfindNodes")
+if nodesFolder then
+for _, n in next, nodesFolder:GetChildren() do
+nodes[#nodes + 1] = n
+end
+end
+
+local roomExit = room:FindFirstChild("RoomExit")
+if roomExit then
+local index = #nodes + 1
+local n = roomExit:Clone()
+n.Name = index
+n.CFrame -= Vector3.new(0, 3, 0)
+nodes[index] = n
+end
+
+table.sort(nodes, function(a: BasePart, b: BasePart)
+if reversed then
+return tonumber(a.Name) > tonumber(b.Name)
+else
+return tonumber(a.Name) < tonumber(b.Name)
+end
+end)
+
+return nodes
+
+end
+
+local function GetPathfindNodesAmbush(config: any): { BasePart }
+local pathfindNodes = {}
+local rooms = CurrentRooms:GetChildren()
+if config.Movement.Reversed == false then
+for i = 1, #rooms, 1 do
+local room = rooms[i]
+local roomNodes = GetNodesFromRoom(room, false)
+for _, node in next, roomNodes do
+pathfindNodes[#pathfindNodes + 1] = node
+end
+end
+else
+for i = #rooms, 1, -1 do
+local room = rooms[i]
+local roomNodes = GetNodesFromRoom(room, true)
+for _, node in next, roomNodes do
+pathfindNodes[#pathfindNodes + 1] = node
+end
+end
+end
+return pathfindNodes
+end
+
+local function GetPathfindNodesBlitz(config: any): ({BasePart}, {BasePart})
+local nodesToCurrent, nodesToEnd = {}, {}
+local currentRoomIndex = LocalPlayer:GetAttribute("CurrentRoom")
+local rooms = CurrentRooms:GetChildren()
+
+if config.Movement.Reversed == false then
+for _, room in next, rooms do
+local roomNodes = GetNodesFromRoom(room, false)
+local roomIndex = tonumber(room.Name)
+
+for _, node in next, roomNodes do    
+        if roomIndex <= currentRoomIndex then    
+            nodesToCurrent[#nodesToCurrent + 1] = node    
+        else    
+            nodesToEnd[#nodesToEnd + 1] = node    
+        end    
+    end    
+end
+
+else
+for i = #rooms, 1, -1 do
+local room = rooms[i]
+local roomNodes = GetNodesFromRoom(room, true)
+local roomIndex = tonumber(room.Name)
+
+for _, node in next, roomNodes do    
+        if roomIndex >= currentRoomIndex then    
+            nodesToCurrent[#nodesToCurrent + 1] = node    
+        else    
+            nodesToEnd[#nodesToEnd + 1] = node    
+        end    
+    end    
+end
+
+end
+
+return nodesToCurrent, nodesToEnd
+
+end
+
+local states = {}
+
+local blacklist = {
+"wardrobe", "rafter", "bed", "rug", "carpet", "sideroom",
+"key", "drawer", "breaker", "table", "desk", "gold",
+"dresser", "rift", "chest", "floor", "wall", "door",
+"ceiling", "light", "beam", "model", "chandelier",
+"window", "curtain", "gate", "stairs", "vent", "lattice",
+"barrelstack", "smoothie", "rolltop", "dupe", "boards",
+"crucifix", "flashlight", "moonfloat", "lockpick", "candle",
+"skeleton key", "fireplace"
+}
+
+local function hasAncestorContaining(obj, name)
+local p = obj.Parent
+
+while p do
+if p:IsA("Model") and p ~= obj then
+if string.find(p.Name:lower(), name, 1, true) then
+return true
+end
+end
+
+if p == CurrentRooms then    
+	break    
+end    
+
+p = p.Parent
+
+end
+
+return false
+
+end
+
+local function isBlacklisted(obj)
+local name = obj.Name:lower()
+
+if obj:IsA("BasePart") then
+if string.find(name, "book", 1, true) then
+return not hasAncestorContaining(obj, "book")
+end
+
+if string.find(name, "light", 1, true) then    
+	return not hasAncestorContaining(obj, "book")    
+end    
+
+if string.find(name, "wall", 1, true) then    
+	return not hasAncestorContaining(obj, "pillar")    
+end    
+
+if string.find(name, "board", 1, true) then    
+	return not hasAncestorContaining(obj, "wooden")    
+end
+
+end
+
+for _, name in ipairs(blacklist) do
+if string.find(obj.Name:lower(), name, 1, true) then
+return true
+end
+end
+
+return false
+
+end
+
+local function hasTargetParent(target, room)
+local p = target.Parent
+
+while p and p ~= room do
+if p:IsA("Model") then
+return true
+end
+p = p.Parent
+end
+
+return false
+
+end
+
+local function shakeCollision(part)
+if not part or not part.Parent then return end
+
+for _, v in ipairs(part:GetConnectedParts(true)) do
+if v:IsA("BasePart") and not v.Anchored then
+local rng = Sync.Rng(nil, "shake|" .. Sync.PosKey(v.Position))
+v.AssemblyLinearVelocity += Vector3.new(
+rng:NextInteger(-20, 20),
+rng:NextInteger(10, 30),
+rng:NextInteger(-20, 20)
+)
+end
+end
+
+end
+
+local TARGET_MASS = 0
+
+local function isInside(part, model)
+return part == model or part:IsDescendantOf(model)
+end
+
+local function FlingTarget(target)
+if not target or not target:IsA("Model") or not target.Parent then
+return
+end
+
+if target:GetAttribute("Flinging") or isBlacklisted(target) then
+return
+end
+
+local room = target.Parent
+while room and room.Parent ~= CurrentRooms do
+room = room.Parent
+end
+
+if not room or room.Parent ~= CurrentRooms then
+return
+end
+
+if hasTargetParent(target, room) then
+return
+end
+
+target:SetAttribute("Flinging", true)
+
+local targets = {}
+local collision
+
+for _, v in ipairs(target:GetDescendants()) do
+if v:IsA("BasePart")
+and v.Name == "Collision"
+and v:GetAttribute("WindCollision") == true then
+collision = v
+break
+end
+end
+
+if not collision then
+local parts = {}
+
+for _, v in ipairs(target:GetDescendants()) do    
+	if v:IsA("BasePart")    
+		and v.Name ~= "Collision"    
+		and not isBlacklisted(v) then    
+		table.insert(parts, v)    
+	end    
+end    
+
+if #parts > 0 then    
+	local cf, size = target:GetBoundingBox()    
+	local volume = size.X * size.Y * size.Z    
+
+	if volume > 0 then    
+		collision = Instance.new("Part")    
+		collision.Name = "Collision"    
+		collision.Size = size    
+		collision.CFrame = cf    
+		collision.Transparency = 1    
+		collision.CanCollide = true    
+		collision.CanTouch = true    
+		collision.CanQuery = true    
+		collision.CastShadow = false    
+		collision.Anchored = true    
+		collision.Massless = false    
+		collision.CustomPhysicalProperties = PhysicalProperties.new(    
+			math.clamp(TARGET_MASS / volume, 0.0001, 100),    
+			0.3,    
+			0.5,    
+			1,    
+			1    
+		)    
+
+		collision:SetAttribute("WindCollision", true)    
+		collision:SetAttribute("Picked", false)    
+		collision.Parent = target    
+
+		collision:GetPropertyChangedSignal("Anchored"):Connect(function()    
+			if not collision.Anchored then    
+				task.spawn(shakeCollision, collision)    
+			end    
+		end)    
+
+		for _, v in ipairs(target:GetDescendants()) do    
+			if v:IsA("WeldConstraint")    
+				or v:IsA("Weld")    
+				or v:IsA("ManualWeld")    
+				or v:IsA("Motor6D")    
+				or v:IsA("Snap")    
+				or v:IsA("Glue")    
+				or v:IsA("RigidConstraint") then    
+				local p0 = v.Part0    
+				local p1 = v.Part1    
+
+				if p0 and p1 and isInside(p0, target) ~= isInside(p1, target) then    
+					v:Destroy()    
+				end    
+			end    
+		end    
+
+		for _, part in ipairs(parts) do    
+			part.Anchored = false    
+			part.CanCollide = false    
+			part.CanTouch = false    
+			part.CanQuery = false    
+			part.Massless = true    
+
+			local weld = Instance.new("WeldConstraint")    
+			weld.Part0 = collision    
+			weld.Part1 = part    
+			weld.Parent = collision    
+		end    
+	end    
+end
+
+end
+
+if not collision then
+target:SetAttribute("Flinging", nil)
+return
+end
+
+collision.Anchored = false
+
+CDelay(1, function()
+if target.Parent then
+target:SetAttribute("Flinging", nil)
+end
+end)
+
+end
+
+local function InsideRoom(room, pos)
+if not room or not room:IsA("Model") then
+return false
+end
+
+local cf, size = room:GetBoundingBox()
+local p = cf:PointToObjectSpace(pos)
+
+return math.abs(p.X) <= size.X / 2
+and math.abs(p.Y) <= size.Y / 2
+and math.abs(p.Z) <= size.Z / 2
+
+end
+
+local function GetSound(model, name)
+for _, v in next, model:GetDescendants() do
+if v:IsA("Sound") and v.Name:lower() == name:lower() then
+return v
+end
+end
+end
+
+local function SetChaseSounds(model, chase)
+for _, v in next, model:GetDescendants() do
+if v:IsA("Sound") then
+if v.Name == "PlaySound" then
+v.Playing = not chase
+elseif v.Name == "Footsteps" then
+v.Playing = chase
+end
+end
+end
+end
+
+local function FlingNearby(model)
+local pos = model:GetPivot().Position
+
+for _, obj in ipairs(workspace:GetDescendants()) do
+if obj:IsA("Model") and obj ~= model and obj.Parent then
+local ok, pivot = pcall(function()
+return obj:GetPivot()
+end)
+
+if ok and (pivot.Position - pos).Magnitude <= 40 then    
+		task.spawn(FlingTarget, obj)    
+	end    
+end
+
+end
+
+end
+
+-- ===== PATHFINDING KIỂU TORMENT =====
+local TPath = {}
+do
+	local CFG = {
+		Speed = 30, Accel = 150,
+		WaitMin = 0.5, WaitMax = 2, WaitFar = 100,
+		ClearSpotChance = 0.5, Candidates = 3, Samples = 24, Radius = {12, 45},
+		Repath = 12,
+		BodyRadius = (getgenv().RushMovementConfig or {}).BodyRadius or 1.8,
+		BodyHeight = (getgenv().RushMovementConfig or {}).BodyHeight or 5,
+		Cell = 4, StepUp = 4.5, StepDown = 6, Margin = 150,
+		MaxNodes = 40000, MaxTime = 6, Budget = 0.004, Weight = 1.4, Smooth = 16,
+	}
+	local HALF = 3.5
+	local BOX, OFF = Vector3.new(CFG.BodyRadius * 2, CFG.BodyHeight, CFG.BodyRadius * 2), Vector3.new(0, 0.5, 0)
+	local UP = Vector3.new(0, HALF, 0)
+	local DIRS = {{1,0},{1,1},{0,1},{-1,1},{-1,0},{-1,-1},{0,-1},{1,-1}}
+
+	local paramsCache = setmetatable({}, {__mode = "k"})
+
+	local function Params(model, fresh)
+		local cached = not fresh and paramsCache[model]
+		if cached and os.clock() - cached.at < 0.5 then return cached.params end
+		local list = {model}
+		for _, plr in ipairs(game:GetService("Players"):GetPlayers()) do
+			if plr.Character then table.insert(list, plr.Character) end
+		end
+		local p = RaycastParams.new()
+		p.FilterType = Enum.RaycastFilterType.Exclude
+		p.FilterDescendantsInstances = list
+		p.RespectCanCollide = true
+		if not fresh then paramsCache[model] = {params = p, at = os.clock()} end
+		return p
+	end
+
+	-- Thấy được Head hoặc HumanoidRootPart (bỏ qua vật tàng hình)
+	function TPath.CanSee(model, char)
+		if not char then return false end
+		local from = model:GetPivot().Position
+		for _, name in ipairs({"Head", "HumanoidRootPart"}) do
+			local part = char:FindFirstChild(name)
+			if part then
+				local params = Params(model, true)
+				local blocked = true
+				for _ = 1, 20 do
+					local r = workspace:Raycast(from, part.Position - from, params)
+					if not r then blocked = false break end
+					if r.Instance.Transparency < 1 then break end
+					params:AddToFilter(r.Instance)
+				end
+				if not blocked then return true end
+			end
+		end
+		return false
+	end
+
+	local function FloorAt(pos, params)
+		-- bắn từ thấp để không "bắt nhầm" sàn tầng trên thành nền
+		local r = workspace:Raycast(pos + Vector3.new(0, 2, 0), Vector3.new(0, -40, 0), params)
+		return r and r.Position
+	end
+
+	local function BoxClear(a, delta, params)
+		if delta.Magnitude < 0.01 then return true end
+		-- hộp phải xoay theo hướng đi, nếu không đi chéo sẽ "béo" ra và không lọt cửa hẹp
+		local r = workspace:Blockcast(CFrame.lookAt(a + OFF, a + OFF + delta), BOX, delta, params)
+		return not r or Vector3.new(r.Normal.X, 0, r.Normal.Z).Magnitude <= 0.3
+	end
+
+	local function Flat(a, b)
+		return Vector3.new(b.X - a.X, 0, b.Z - a.Z)
+	end
+
+	-- đi bộ liên tục được từ nền a tới nền b? (cầu thang, dốc: được; gờ cao, hố, tầng khác: không)
+	local function Walkable(a, b, params)
+		local flat = Flat(a, b)
+		local n = math.max(1, math.ceil(flat.Magnitude / 1.5))
+		local y = a.Y
+		for i = 1, n do
+			local p = a + flat * (i / n)
+			local r = workspace:Raycast(Vector3.new(p.X, y + 2.6, p.Z), Vector3.new(0, -5.8, 0), params)
+			if not r or r.Normal.Y < 0.6 or r.Position.Y - y > 2.3 then return false end
+			y = r.Position.Y
+		end
+		return math.abs(y - b.Y) <= 2.5
+	end
+
+	local function Push(h, node, f)
+		local i = #h + 1
+		while i > 1 do
+			local p = i // 2
+			if h[p].f <= f then break end
+			h[i] = h[p]
+			i = p
+		end
+		h[i] = {node = node, f = f}
+	end
+
+	local function Pop(h)
+		local top = h[1]
+		if not top then return nil end
+		local last = table.remove(h)
+		local n = #h
+		if n > 0 then
+			local i = 1
+			while i * 2 <= n do
+				local c = i * 2
+				if c < n and h[c + 1].f < h[c].f then c += 1 end
+				if h[c].f >= last.f then break end
+				h[i] = h[c]
+				i = c
+			end
+			h[i] = last
+		end
+		return top.node, top.f
+	end
+
+	local function Key(ix, iz, y)
+		return ((ix + 524288) * 1048576 + (iz + 524288)) * 4096 + (math.floor(y / 4) + 2048)
+	end
+
+	local frame, used = 0, 0
+
+	local function AStar(start, goalPos, params, abort, bad, fineCell, fineMargin)
+		local cell, up, down = fineCell or CFG.Cell, CFG.StepUp, CFG.StepDown
+		local margin = fineMargin or CFG.Margin
+		local t0 = os.clock()
+		local slice = t0
+		local function Yield()
+			local now = os.clock()
+			if frame ~= workspace.DistributedGameTime then
+				frame, used = workspace.DistributedGameTime, 0
+			end
+			used += now - slice
+			slice = now
+			if used >= CFG.Budget then
+				game:GetService("RunService").Heartbeat:Wait()
+				slice = os.clock()
+				return abort()
+			end
+			return false
+		end
+
+		local gr = workspace:Raycast(goalPos + Vector3.new(0, 3, 0), Vector3.new(0, -80, 0), params)
+		local goal = Vector3.new(goalPos.X, gr and gr.Position.Y or goalPos.Y - 3, goalPos.Z)
+		local minX, maxX = math.min(start.X, goal.X) - margin, math.max(start.X, goal.X) + margin
+		local minZ, maxZ = math.min(start.Z, goal.Z) - margin, math.max(start.Z, goal.Z) + margin
+		local function H(x, z, y)
+			local dx, dz = math.abs(x - goal.X), math.abs(z - goal.Z)
+			return math.max(dx, dz) + 0.414 * math.min(dx, dz) + (y and math.abs(y - goal.Y) * 0.5 or 0)
+		end
+		local function Score(n) return H(n.x, n.z) + math.abs(n.y - goal.Y) * 2 end
+
+		local sx, sz = math.floor(start.X / cell + 0.5), math.floor(start.Z / cell + 0.5)
+		local first = {ix = sx, iz = sz, x = sx * cell, y = start.Y, z = sz * cell, g = 0}
+		first.f = CFG.Weight * H(first.x, first.z, first.y)
+		local nodes, heap = {[Key(sx, sz, start.Y)] = first}, {}
+		Push(heap, first, first.f)
+
+		local best, bestH, reached, count = first, Score(first), nil, 0
+		while true do
+			local cur, f = Pop(heap)
+			if not cur then break end
+			if cur.closed or f > cur.f + 1e-6 then continue end
+			cur.closed = true
+			count += 1
+			local score = Score(cur)
+			if score < bestH then best, bestH = cur, score end
+			if H(cur.x, cur.z) <= cell and math.abs(cur.y - goal.Y) < 3 then reached = cur break end
+			if count > CFG.MaxNodes or os.clock() - t0 > CFG.MaxTime then break end
+			if Yield() then return nil end
+
+			for _, d in ipairs(DIRS) do
+				local ix, iz = cur.ix + d[1], cur.iz + d[2]
+				local x, z = ix * cell, iz * cell
+				if x < minX or x > maxX or z < minZ or z > maxZ then continue end
+				local r = workspace:Raycast(Vector3.new(x, cur.y + up, z), Vector3.new(0, -(up + down), 0), params)
+				if not r or r.Normal.Y < 0.6 then continue end
+				local y = r.Position.Y
+				local g = cur.g + math.sqrt(d[1] ^ 2 + d[2] ^ 2) * cell + math.abs(y - cur.y) * 0.5
+				for _, b in ipairs(bad or {}) do
+					if (b.pos.X - x) ^ 2 + (b.pos.Z - z) ^ 2 < 36 and math.abs(b.pos.Y - y) < 5 then g += 30 end
+				end
+				local k = Key(ix, iz, y)
+				local nb = nodes[k]
+				if nb and (nb.closed or g >= nb.g) then continue end
+				local from = Vector3.new(cur.x, cur.y, cur.z) + UP
+				if not BoxClear(from, Vector3.new(x, y, z) + UP - from, params) then continue end
+				if not Walkable(from - UP, Vector3.new(x, y, z), params) then continue end
+				if not nb then
+					nb = {ix = ix, iz = iz, x = x, z = z}
+					nodes[k] = nb
+				end
+				nb.y, nb.g, nb.parent = y, g, cur
+				nb.f = g + CFG.Weight * H(x, z, y)
+				Push(heap, nb, nb.f)
+			end
+		end
+
+		local node = reached or best
+		if node == first then return nil end
+		local path = {start}
+		while node ~= first do
+			table.insert(path, 2, Vector3.new(node.x, node.y, node.z))
+			node = node.parent
+		end
+		if reached then table.insert(path, goal) end
+
+		local function SegmentOk(a, b)
+			local delta = b - a
+			if not Walkable(a, b, params) then return false end
+			local steps = math.max(math.ceil(delta.Magnitude / (cell * 0.75)), 1)
+			for i = 1, steps - 1 do
+				local p = a + delta * (i / steps)
+				local r = workspace:Raycast(p + Vector3.new(0, up, 0), Vector3.new(0, -(up + down), 0), params)
+				if not r or r.Normal.Y < 0.6 or math.abs(r.Position.Y - p.Y) > 1.2 then return false end
+			end
+			return BoxClear(a + UP, delta, params)
+		end
+
+		local wps = {{Position = path[1]}}
+		wps.Partial = not reached
+		local i = 1
+		while i < #path do
+			local j = math.min(#path, i + CFG.Smooth)
+			while j > i + 1 do
+				if Yield() then return nil end
+				if SegmentOk(path[i], path[j]) then break end
+				j -= 1
+			end
+			table.insert(wps, {Position = path[j]})
+			i = j
+		end
+		return wps
+	end
+
+	-- Đứng ở pos có lao thẳng tới người chơi được không
+	local function ClearDash(model, char, hrp, center, params)
+		if not TPath.CanSee(model, char) then return false end
+		local feet, ground = center - UP, FloorAt(hrp.Position, params)
+		return ground ~= nil and Walkable(feet, ground, params) and BoxClear(center, ground - feet, params)
+	end
+
+	-- Chỗ thông thoáng quanh người chơi
+	local function ClearSpots(char, hrp, params, bad)
+		local spots = {}
+		local head = char:FindFirstChild("Head")
+		if not head then return spots end
+		for _ = 1, CFG.Samples do
+			local a = math.random() * math.pi * 2
+			local radius = math.random(CFG.Radius[1], CFG.Radius[2])
+			local ground = FloorAt(hrp.Position + Vector3.new(math.cos(a), 0, math.sin(a)) * radius, params)
+			if ground then
+				local skip = false
+				for _, b in ipairs(bad) do
+					if (b - ground).Magnitude < 8 then skip = true break end
+				end
+				local c = ground + UP
+				if not skip and not workspace:Raycast(c, head.Position - c, params)
+					and BoxClear(c, Flat(c, hrp.Position), params) then
+					table.insert(spots, ground)
+				end
+			end
+		end
+		return spots
+	end
+
+	-- ===== SMART DRIVE: quán tính, ga/phanh, drift =====
+	-- Chỉnh bằng getgenv().RushMovementConfig = {MaxSpeed = 70, ...} trước khi chạy script
+	local M = {
+		CruiseSpeed = 22, MaxSpeed = 52, AggressiveSpeed = 60, PathSpeed = 38, CornerSpeed = 18,
+		Accel = 34, Brake = 75, CoastDrag = 6, Jerk = 6,        -- Jerk: độ mượt khi đạp ga/phanh
+		TurnSlow = 7, TurnFast = 2.4,                           -- rad/s: càng nhanh bán kính cua càng rộng
+		TurnStiffness = 18, TurnDamping = 5.5,                  -- damping thấp = vượt lố nhiều hơn
+		Grip = 7, DriftGrip = 2.2, PathGrip = 9,                -- grip thấp = trượt nhiều
+		CornerAngle = 25, DriftAngle = 45, BrakeAngle = 90,     -- độ
+		AggressiveRange = 45, PredictMax = 0.9,
+		CruiseTime = {0.4, 1.2},
+		CoastChance = 0.12, RepositionChance = 0.3, RepositionOffset = 16, DecisionTime = {1.2, 2.8},
+		RecklessChance = 0.25,                                  -- tỉ lệ "mất lái": không chịu phanh trước tường
+		WeaveAngle = 22, Fluctuation = 0.08,
+		ScanInterval = 0.08, ScanTime = 0.5, ScanAngle = 35, Radius = 2,
+		SlamSpeed = 30,                                         -- tông tường nhanh hơn mức này mới slam
+		LostSightDelay = 0.35,
+		-- mất ổn định
+		ReactionTime = {0.05, 0.3},                              -- phản ứng lái trễ
+		LossRate = 0.55, LossSpeed = 30, LossTime = {0.5, 1.4}, LossGrip = 1.1, LossWobble = 35,
+		RecoverTime = {0.6, 1.6}, LossCooldown = {1.5, 5},
+		BrakeFailChance = 0.22, BrakeWeakChance = 0.25, BrakeDelayChance = 0.2, BrakeFade = 0.4,
+		ObserveChance = 0.2, ObserveSpeed = 11, WanderChance = 0.1, CircleChance = 0.07, WrongWayChance = 0.1,
+		BoostAccel = 1.6,
+		LatchSpeed = 28, LatchBreak = 9,
+		-- cầu thang / dốc
+		StairUpSpeed = 22, StairDownSpeed = 17,
+		-- dẫn đường khi người chơi trốn / sau khi gây sát thương
+		HideSpeed = 34, HideGrip = 5, HideTimeout = 20,
+		PostSlamSpeed = 15, PostSlamAccel = 14, CalmGrip = 4.5, PostSlamTimeout = 30,
+		NavRepath = 8, ArriveRadius = 3, SwitchGain = 0.15,
+		-- chấm điểm tuyến và gỡ kẹt
+		TurnCost = 6, SharpCost = 12, NarrowWidth = 9, NarrowCost = 5, NarrowSpeed = 18,
+		MomentumCost = 0.5, BadCost = 40, RouteSlack = 0.25, ReconsiderTime = {5, 11}, ReconsiderChance = 0.35,
+		PlanCooldown = 0.6, StuckTime = 2.2, MaxRetries = 4,
+		UnfitCost = 200, StageDistance = 4,
+		-- va chạm
+		ImpactMass = 1, MinImpact = 6, SevereImpact = 45, MaxRestitution = 0.45, KnockDrag = 4,
+		ImpactSpin = 5, RecoveryTime = 1.2, RecoverAccel = 0.45, UnstableSeverity = 0.7, ContactTime = 0.25,
+	}
+	for k, v in pairs(getgenv().RushMovementConfig or {}) do M[k] = v end
+	TPath.MOVE = M
+
+	local function Yaw(v) return math.atan2(v.X, v.Z) end
+	local function Dir(a) return Vector3.new(math.sin(a), 0, math.cos(a)) end
+	local function Wrap(a) return (a + math.pi) % (math.pi * 2) - math.pi end
+	local function Range(t) return t[1] + math.random() * (t[2] - t[1]) end
+
+	-- raycast bỏ qua vật tàng hình
+	local function Solid(origin, delta, params)
+		local finish = origin + delta
+		for _ = 1, 10 do
+			local r = workspace:Raycast(origin, finish - origin, params)
+			if not r or r.Instance.Transparency < 1 then return r end
+			params:AddToFilter(r.Instance)
+		end
+		return nil
+	end
+
+	local function NewDrive(model, pos)
+		local look = model:GetPivot().LookVector
+		local yaw = Yaw(look)
+		local floor = FloorAt(pos, Params(model))
+		local now = os.clock()
+		return {
+			speed = 0, acc = 0, heading = yaw, velYaw = yaw, yawRate = 0,
+			grip = M.Grip, mode = "Cruising", seed = math.random() * 100,
+			hover = math.clamp(floor and pos.Y - floor.Y or 3, 2, 6),
+			cruiseUntil = now + Range(M.CruiseTime), nextDecision = now + Range(M.DecisionTime),
+			act = nil, actUntil = 0, boostUntil = 0, intent = yaw, nextReact = 0,
+			lossUntil = 0, recoverUntil = 0, nextLoss = now + Range(M.LossCooldown),
+			braking = false, brakeFault = nil, faultUntil = 0,
+			-- "tính khí" riêng của lần xuất hiện này
+			wild = 0.7 + math.random() * 0.7,
+			knock = Vector3.zero, lastHit = 0, lastN = Vector3.zero, impactUntil = 0,
+			coastUntil = 0, reposUntil = 0, side = 1, nextScan = 0, free = math.huge, avoid = 0,
+		}
+	end
+
+	-- quét cả thân (cầu) dọc đường đi để không xuyên tường khi chạy nhanh
+	local function Sweep(model, from, move, respect, stair)
+		local params = Params(model)
+		params.RespectCanCollide = respect
+		local dir = move.Unit
+		for _ = 1, 8 do
+			local r = workspace:Spherecast(from, CFG.BodyRadius, move + dir * 0.15, params)
+			if not r then break end
+			if r.Instance.Transparency < 1 and r.Normal.Y < 0.6 and not (stair and r.Position.Y < from.Y - 1) then return r end
+			params:AddToFilter(r.Instance)
+		end
+		-- spherecast bỏ qua vật đang chạm sẵn, nên bắn thêm một tia từ tâm
+		local r = Solid(from, move + dir * CFG.BodyRadius, params)
+		return r and r.Normal.Y < 0.6 and r or nil
+	end
+
+	-- ===== TÍNH KHÍ: xu hướng giữ một lúc, đổi theo tình huống, chuyển mượt =====
+	local KEYS = {"accel","top","brake","grip","turn","stiff","damp","weave","curve","react","lead","act","corner"}
+	local MOODS = {
+		--          accel  top   brake grip  turn  stiff damp  weave curve react lead  act   corner
+		Hunter  = {1.25, 1.10, 1.00, 1.05, 1.10, 1.15, 1.00, 0.6, 0.10, 0.7, 1.2, 0.5, 1.05},
+		Prowler = {0.60, 0.70, 1.15, 1.10, 1.00, 0.90, 1.15, 1.2, 0.35, 1.3, 0.7, 1.7, 0.85},
+		Reckless= {1.45, 1.20, 0.55, 0.75, 0.90, 1.20, 0.75, 0.9, 0.15, 1.2, 1.4, 0.7, 1.30},
+		Wide    = {0.95, 1.05, 0.85, 0.85, 0.65, 0.80, 1.00, 1.4, 0.65, 1.0, 0.9, 1.0, 1.15},
+		Twitchy = {1.10, 0.90, 1.20, 1.00, 1.35, 1.35, 0.70, 1.1, 0.30, 0.6, 1.0, 1.4, 0.95},
+		Heavy   = {0.70, 1.15, 0.70, 0.65, 0.75, 0.70, 0.90, 0.7, 0.25, 1.5, 0.4, 0.8, 1.10},
+	}
+	local ORDER = {"Hunter","Prowler","Reckless","Wide","Twitchy","Heavy"}
+	TPath.moodHistory = {} -- nhớ qua các lần spawn để không lặp kiểu
+
+	local function PickMood(dist)
+		local history = TPath.moodHistory
+		local best, bestScore = nil, -1
+		for _, name in ipairs(ORDER) do
+			if name ~= history[1] and name ~= history[2] then
+				local w = 1
+				if dist > 50 and (name == "Hunter" or name == "Wide" or name == "Heavy") then w = 1.6 end
+				if dist < 25 and (name == "Prowler" or name == "Twitchy" or name == "Reckless") then w = 1.6 end
+				local score = math.random() ^ (1 / w)
+				if score > bestScore then best, bestScore = name, score end
+			end
+		end
+		table.insert(history, 1, best)
+		history[3] = nil
+		return best
+	end
+
+	local function Mood(model, state, dt, dist)
+		local m = state.mood
+		local now = os.clock()
+		if not m then
+			m = {untilT = 0, goal = {}}
+			for _, k in ipairs(KEYS) do m[k] = k == "curve" and 0 or 1 end
+			state.mood = m
+		end
+		if now >= m.untilT then
+			local name = PickMood(dist)
+			for i, k in ipairs(KEYS) do
+				m.goal[k] = MOODS[name][i] * (0.82 + math.random() * 0.36)
+			end
+			if math.random() < 0.5 then m.goal.curve = -m.goal.curve end
+			-- thời lượng không đều: thường ngắn, thỉnh thoảng kéo dài
+			m.untilT = now + math.min(1.2 - math.log(1 - math.random()) * 2.2, 8)
+			model:SetAttribute("Mood", name)
+		end
+		local t = 1 - math.exp(-1.3 * dt)
+		for _, k in ipairs(KEYS) do m[k] += ((m.goal[k] or m[k]) - m[k]) * t end
+		return m
+	end
+
+	-- Một bước lái. aim = nil nghĩa là phanh dần. Trả về RaycastResult nếu tông mạnh vào tường
+	function TPath.Drive(model, state, aim, dt, opts)
+		dt = math.min(dt, 1 / 20) -- chống giật khi lag
+		local pos = model:GetPivot().Position
+		local d = state.drive
+		if not d then d = NewDrive(model, pos) state.drive = d end
+		local now = os.clock()
+		local params = Params(model)
+		params.RespectCanCollide = not (opts and opts.direct)
+
+		local want, cap, grip = d.heading, 0, M.Grip
+		local angle, dist = 0, 0
+		if aim then
+			local flat = Flat(pos, aim)
+			dist = flat.Magnitude
+			if dist > 0.05 then want = Yaw(flat) end
+
+			local mood = Mood(model, state, dt, dist)
+			-- người lái phản ứng trễ: chỉ cập nhật hướng muốn đi theo từng nhịp ngẫu nhiên
+			if now >= d.nextReact then
+				d.nextReact = now + Range(M.ReactionTime) * (opts.direct and d.wild * mood.react or 0.4)
+				d.intent = want
+			end
+			want = d.intent
+
+			-- hành động vừa xong: đôi khi lao vọt lại
+			if d.act and now >= d.actUntil then
+				if d.act == "Observing" and math.random() < 0.6 then d.boostUntil = now + 0.6 + math.random() end
+				d.act = nil
+			end
+
+			if opts.direct then
+				if now >= d.nextDecision and not d.act then
+					d.nextDecision = now + Range(M.DecisionTime) * (0.5 + math.random())
+					d.reckless = math.random() < M.RecklessChance * d.wild
+					d.side = math.random() < 0.5 and -1 or 1
+					local roll = math.random()
+					local function Pick(chance)
+						roll -= chance
+						return roll < 0
+					end
+					if dist > 18 and Pick(M.ObserveChance * mood.act) then
+						d.act, d.actUntil = "Observing", now + 0.4 + math.random()
+					elseif dist > 30 and Pick(M.WanderChance * d.wild * mood.act) then
+						d.act, d.actUntil = "Wandering", now + 0.7 + math.random() * 1.1
+						d.wanderYaw = d.side * math.rad(math.random(60, 130))
+					elseif dist > 30 and Pick(M.CircleChance * d.wild * mood.act) then
+						d.act, d.actUntil = "Circling", now + 0.9 + math.random() * 0.9
+					elseif dist > 18 and Pick(M.WrongWayChance * d.wild * mood.act) then
+						d.act, d.actUntil = "WrongWay", now + 0.25 + math.random() * 0.5
+						d.wanderYaw = d.side * math.rad(math.random(45, 100))
+					elseif Pick(M.CoastChance) then
+						d.coastUntil = now + 0.25 + math.random() * 0.35
+					elseif dist > 35 and Pick(M.RepositionChance) then
+						local offset = Dir(want + math.pi / 2) * d.side * M.RepositionOffset
+						if not Solid(pos, Flat(pos, aim + offset), params) then
+							d.reposUntil = now + 0.5 + math.random() * 0.6
+						end
+					end
+				end
+
+				if d.act == "Observing" then
+					want += math.sin(now * 5 + d.seed) * math.rad(18)
+				elseif d.act == "Wandering" then
+					want += d.wanderYaw + math.noise(now * 1.5, d.seed + 3) * 1.5
+				elseif d.act == "Circling" then
+					want = d.heading + d.side * math.rad(100)
+				elseif d.act == "WrongWay" then
+					want += d.wanderYaw
+				elseif now < d.reposUntil and dist > 25 then
+					want = Yaw(Flat(pos, aim + Dir(want + math.pi / 2) * d.side * M.RepositionOffset))
+				end
+				-- đường cong lượn, tắt dần khi tới gần mục tiêu
+				local far = math.clamp((dist - 14) / 40, 0, 1)
+				want += math.noise(now * 0.6, d.seed) * 2 * math.rad(M.WeaveAngle) * mood.weave * far
+				want += mood.curve * far -- góc tiếp cận riêng: vòng trái / phải, rộng / hẹp
+			end
+
+			if not opts.direct and not opts.narrow and not opts.calm then
+				want += mood.curve * 0.15 -- đi theo đường nhưng không bám y khuôn
+			end
+
+			angle = math.abs(Wrap(want - d.heading))
+
+			-- quét 3 tia phía trước (giãn cách để đỡ tốn raycast)
+			if now >= d.nextScan then
+				d.nextScan = now + M.ScanInterval
+				local len = math.min(d.speed * M.ScanTime + 5, dist + M.Radius)
+				local function Free(off)
+					local r = Solid(pos, Dir(d.velYaw + off) * len, params)
+					return r and (r.Position - pos).Magnitude or math.huge
+				end
+				d.free, d.avoid = Free(0), 0
+				if d.free < len then
+					local a = math.rad(M.ScanAngle)
+					local l, r = Free(a), Free(-a)
+					if math.max(l, r) > d.free then d.avoid = l > r and a or -a end
+				end
+			end
+			if opts.stair then
+				-- bậc thang không phải tường; không mất lái / hỏng phanh giữa cầu thang
+				d.free, d.avoid, d.lossUntil, d.faultUntil, d.coastUntil = math.huge, 0, 0, 0, 0
+				d.nextLoss = math.max(d.nextLoss, now + 0.8)
+				d.intent, want = Yaw(Flat(pos, aim)), Yaw(Flat(pos, aim))
+				angle = math.abs(Wrap(want - d.heading))
+			end
+			-- mất lái: xảy ra ngẫu nhiên khi đang nhanh, nhất là lúc bẻ cua
+			if now >= d.nextLoss and d.speed > M.LossSpeed then
+				local rate = M.LossRate * d.wild * (angle > math.rad(M.CornerAngle) and 1.8 or 0.5)
+				if not opts.direct then rate *= 0.4 end
+				if opts.narrow then rate *= 0.3 end
+				if math.random() < rate * dt then
+					d.lossUntil = now + Range(M.LossTime) * d.wild
+					d.recoverUntil = d.lossUntil + Range(M.RecoverTime)
+					d.nextLoss = d.recoverUntil + Range(M.LossCooldown)
+					d.act = nil
+				end
+			end
+			if now < d.lossUntil then
+				want += math.noise(now * 3, d.seed + 11) * 2 * math.rad(M.LossWobble)
+			else
+				want += opts.narrow and 0 or d.avoid
+			end
+
+			-- chọn hành vi
+			local mode
+			if now < d.lossUntil then mode, cap, grip = "LosingControl", M.MaxSpeed, M.LossGrip
+			elseif d.act == "Observing" then mode, cap = "Observing", M.ObserveSpeed
+			elseif d.act == "Wandering" or d.act == "Circling" then mode, cap = d.act, M.CornerSpeed
+			elseif d.act == "WrongWay" then mode, cap = d.act, M.CruiseSpeed
+			elseif now < d.cruiseUntil and dist > 20 then mode, cap = "Cruising", M.CruiseSpeed
+			elseif angle > math.rad(M.BrakeAngle) then mode, cap = "Braking", M.CornerSpeed * 0.6
+			elseif angle > math.rad(M.DriftAngle) and d.speed > M.CornerSpeed then
+				mode, cap, grip = "Drifting", M.MaxSpeed * 0.75, M.DriftGrip
+			elseif angle > math.rad(M.CornerAngle) then mode, cap = "Cornering", M.CornerSpeed * 1.6
+			elseif now < d.reposUntil then mode, cap = "Repositioning", M.MaxSpeed * 0.8
+			elseif dist < M.AggressiveRange then mode, cap = "AggressiveChase", M.AggressiveSpeed
+			else mode, cap = "Acceleration", M.MaxSpeed end
+
+			if not opts.direct and now >= d.lossUntil then grip = math.max(grip, M.PathGrip) end
+			if dist < 10 and now >= d.recoverUntil then grip = math.max(grip, M.PathGrip) end
+			cap *= (opts.calm or opts.narrow) and 1 or mood.top
+			if opts.limit then cap = math.min(cap, opts.limit) end
+			if opts.grip then grip = math.min(grip, opts.grip) end
+			if opts.narrow then grip = M.PathGrip end
+			if d.free < math.huge and not (opts.direct and d.reckless) then
+				local wall = math.sqrt(M.CornerSpeed ^ 2 + 2 * M.Brake * math.max(d.free - 4, 0))
+				if wall < cap then cap, mode = wall, "Braking" end
+			end
+			cap *= 1 + math.noise(now * 1.3, d.seed + 7) * 2 * M.Fluctuation
+			d.mode = mode
+		else
+			d.mode = "Braking"
+		end
+		model:SetAttribute("MoveMode", d.mode)
+
+		-- ga / phanh / thả trôi
+		local mood = Mood(model, state, 0, dist)
+		-- đang đi cẩn thận / trong lối hẹp thì tính khí tác động nhẹ hơn
+		local function K(key)
+			if opts.narrow then return 1 end
+			return opts.calm and (1 + mood[key]) / 2 or mood[key]
+		end
+		local accel = (now < d.boostUntil and M.Accel * M.BoostAccel or M.Accel) * K("accel")
+		if opts.accel then accel = opts.accel end
+		local wantAcc = math.clamp((cap - d.speed) * 3, -M.Brake * K("brake"), accel)
+		local fast = math.clamp(d.speed / M.MaxSpeed, 0, 1)
+		-- mỗi lần đạp phanh "bốc thăm" một lần: hỏng / yếu / trễ / bình thường
+		if wantAcc < -15 and not d.braking then
+			d.braking = true
+			local roll = math.random() / math.max(fast * d.wild * (opts.calm and 0.35 or 1), 0.05)
+			if roll < M.BrakeFailChance then
+				d.brakeFault, d.faultUntil = "fail", now + 0.4 + math.random() * 0.7
+			elseif roll < M.BrakeFailChance + M.BrakeWeakChance then
+				d.brakeFault, d.faultUntil = "weak", now + 0.5 + math.random() * 0.8
+			elseif roll < M.BrakeFailChance + M.BrakeWeakChance + M.BrakeDelayChance then
+				d.brakeFault, d.faultUntil = "delay", now + 0.15 + math.random() * 0.35
+			end
+		elseif wantAcc > -5 then
+			d.braking = false
+		end
+		if wantAcc < 0 then
+			if now < d.faultUntil then
+				if d.brakeFault == "fail" then wantAcc = -M.CoastDrag
+				elseif d.brakeFault == "weak" then wantAcc *= 0.4
+				else wantAcc = 0 end
+			end
+			wantAcc *= 1 - M.BrakeFade * fast -- càng nhanh phanh càng kém
+		end
+		if aim and now < d.coastUntil then wantAcc = -M.CoastDrag end
+		if now < d.impactUntil then wantAcc = math.min(wantAcc, accel * (d.recoverAccel or M.RecoverAccel)) end -- lấy đà lại từ từ
+		d.acc += (wantAcc - d.acc) * (1 - math.exp(-M.Jerk * dt))
+		d.speed = math.max(d.speed + d.acc * dt, 0)
+
+		-- xoay thân có giảm chấn (hơi vượt lố rồi sửa lại)
+		local maxTurn = M.TurnSlow + (M.TurnFast - M.TurnSlow) * math.clamp(d.speed / M.MaxSpeed, 0, 1)
+		maxTurn *= K("turn")
+		local damping = M.TurnDamping * K("damp")
+		if now < d.lossUntil then maxTurn, damping = maxTurn * 0.45, damping * 0.5 end
+		local err = Wrap(want - d.heading)
+		d.yawRate += (err * M.TurnStiffness * K("stiff") - d.yawRate * damping) * dt
+		d.yawRate = math.clamp(d.yawRate, -maxTurn, maxTurn)
+		d.heading = Wrap(d.heading + d.yawRate * dt)
+
+		-- hướng đi thật trễ sau hướng mặt => trượt/drift
+		grip *= K("grip")
+		d.grip += (grip - d.grip) * (1 - math.exp(-(now < d.recoverUntil and grip > d.grip and 1.5 or 8) * dt))
+		d.velYaw = Wrap(d.velYaw + Wrap(d.heading - d.velYaw) * (1 - math.exp(-d.grip * dt)))
+
+		local respect = params.RespectCanCollide
+		local vel = Dir(d.velYaw) * d.speed + d.knock -- đà chủ động + lực dội
+		d.knock *= math.exp(-M.KnockDrag * dt)
+		local move = vel * dt
+		local crash, bounced
+		local r = move.Magnitude > 0.001 and Sweep(model, pos, move, respect, opts.stair)
+		if r then
+			local n = Vector3.new(r.Normal.X, 0, r.Normal.Z)
+			n = n.Magnitude > 0.01 and n.Unit or -move.Unit
+			local into = -vel:Dot(n) -- tốc độ lao vào mặt tường
+			if into > 0 then
+				local same = now - d.lastHit < M.ContactTime and n:Dot(d.lastN) > 0.8
+				d.lastHit, d.lastN = now, n
+				local tangent = vel + n * into
+				if same or into < M.MinImpact then
+					-- vẫn là cú chạm cũ hoặc quá nhẹ: chỉ trượt dọc tường
+					d.knock = Vector3.zero
+					d.speed = tangent.Magnitude * 0.98
+					if d.speed > 0.01 then d.velYaw = Yaw(tangent) end
+				else
+					local sev = math.clamp((into * M.ImpactMass - M.MinImpact) / (M.SevereImpact - M.MinImpact), 0, 1)
+					local outControl = now < d.faultUntil or now < d.lossUntil or d.reckless
+					local keep = tangent * (1 - (0.05 + 0.55 * sev))
+					d.speed, d.acc = keep.Magnitude, 0
+					if d.speed > 0.5 then d.velYaw = Yaw(keep) end
+					d.knock = n * (into * (0.12 + (M.MaxRestitution - 0.12) * sev))
+					-- thân bị xoay lệch theo phía trượt
+					local side = Wrap(Yaw(tangent.Magnitude > 1 and tangent or n) - d.heading) >= 0 and 1 or -1
+					d.yawRate += side * sev * M.ImpactSpin * (0.3 + math.random() * 1.2)
+					d.impactUntil = now + 0.15 + sev * M.RecoveryTime * (0.4 + math.random() * 1.2)
+					d.recoverAccel = M.RecoverAccel * (0.6 + math.random())
+					if sev > 0.4 and state.mood then state.mood.untilT = 0 end -- tông mạnh thì đổi cách xử lý
+					if sev >= M.UnstableSeverity then
+						d.lossUntil = now + sev * 0.7
+						d.recoverUntil = d.lossUntil + 0.8
+					end
+					if opts.direct and into >= M.SlamSpeed and now >= (d.nextCrash or 0) then
+						d.nextCrash, crash, bounced = now + 1, r, outControl
+					end
+				end
+				move = (Dir(d.velYaw) * d.speed + d.knock) * dt
+				if move.Magnitude > 0.001 and Sweep(model, pos, move, respect, opts.stair) then move = Vector3.zero end
+			end
+		end
+
+		local newPos = pos + move
+		-- bám mặt đi được: chỉ dò quanh thân, nhìn trước một chút để nhấc lên sớm khi gặp bậc
+		local floor = FloorAt(newPos - Vector3.new(0, 1.5, 0), params)
+		local ahead = move.Magnitude > 0.001 and FloorAt(newPos + move.Unit * 2 - Vector3.new(0, 1.5, 0), params)
+		local gy = floor and floor.Y
+		if ahead and gy and ahead.Y > gy and ahead.Y - gy <= 2.3 then gy = ahead.Y end
+		local y = gy and gy + d.hover or pos.Y -- không có nền: giữ độ cao, không bay thẳng lên đích
+		local rate = opts.stair and 32 or 40
+		newPos = Vector3.new(newPos.X, pos.Y + math.clamp((y - pos.Y) * math.min(dt * 10, 1), -rate * dt, rate * dt), newPos.Z)
+		model:PivotTo(CFrame.lookAt(newPos, newPos + Dir(d.heading)))
+		return crash, bounced -- bounced = true: tông do mất lái, không choáng
+	end
+
+	-- ===== DẪN ĐƯỜNG: chỉ chọn ĐI ĐÂU, còn đi THẾ NÀO vẫn do TPath.Drive =====
+	-- thấy người chơi VÀ cả thân lọt được theo đường thẳng
+	function TPath.CanFit(model, char, hrp, state)
+		local pos = model:GetPivot().Position
+		local hover = state.drive and state.drive.hover or 3
+		return ClearDash(model, char, hrp, pos + Vector3.new(0, HALF - hover, 0), Params(model))
+	end
+
+	function TPath.Hidden(char)
+		if not char then return false end
+		local plr = game:GetService("Players"):GetPlayerFromCharacter(char)
+		return char:GetAttribute("Hiding") == true or (plr ~= nil and plr:GetAttribute("Hiding") == true)
+	end
+
+	function TPath.StopNav(state)
+		local nav = state.nav
+		if nav and nav.conn then nav.conn:Disconnect() end
+		if nav and nav.died then nav.died:Disconnect() end
+		state.nav = nil
+	end
+
+	-- đánh giá một tuyến: dài, số/độ gắt khúc cua, hành lang hẹp, quán tính, chỗ từng kẹt
+	local function Analyze(pts, goal, params, nav, state)
+		local M = TPath.MOVE
+		local turns, widths = {}, {}
+		local cost = 0
+		for i = 1, #pts do turns[i], widths[i] = 0, 24 end
+		for i = 2, #pts - 1 do
+			local along = Flat(pts[i - 1], pts[i + 1])
+			if along.Magnitude > 0.1 then
+				local side = Vector3.new(-along.Z, 0, along.X).Unit
+				local base = pts[i] + Vector3.new(0, 2.5, 0)
+				local l = workspace:Raycast(base, side * 8, params)
+				local r = workspace:Raycast(base, -side * 8, params)
+				if l and r then
+					local dl, dr = (l.Position - base).Magnitude, (r.Position - base).Magnitude
+					if dl + dr < M.NarrowWidth then
+						pts[i] += side * (dl - dr) / 2
+						widths[i] = dl + dr
+					end
+				end
+			end
+		end
+		local clear = {}
+		for i = 1, #pts - 1 do
+			clear[i] = BoxClear(pts[i] + UP, pts[i + 1] - pts[i], params)
+			if not clear[i] then cost += M.UnfitCost end
+		end
+		local step = math.max(1, math.ceil((#pts - 1) / 14))
+		for i = 2, #pts do
+			local seg = Flat(pts[i - 1], pts[i])
+			cost += seg.Magnitude + math.abs(pts[i].Y - pts[i - 1].Y) * 0.8
+			if i < #pts then
+				local nxt = Flat(pts[i], pts[i + 1])
+				if seg.Magnitude > 0.1 and nxt.Magnitude > 0.1 then
+					turns[i] = math.acos(math.clamp(seg.Unit:Dot(nxt.Unit), -1, 1))
+					cost += turns[i] * M.TurnCost + (turns[i] > 1.2 and M.SharpCost or 0)
+				end
+			end
+			if (i - 2) % step == 0 and seg.Magnitude > 0.1 then
+				local side = Vector3.new(-seg.Z, 0, seg.X).Unit
+				local mid = (pts[i - 1] + pts[i]) / 2 + Vector3.new(0, 2, 0)
+				local l = workspace:Raycast(mid, side * 12, params)
+				local r = workspace:Raycast(mid, -side * 12, params)
+				local w = (l and (l.Position - mid).Magnitude or 12) + (r and (r.Position - mid).Magnitude or 12)
+				for j = i - 1, math.min(#pts, i + step - 1) do widths[j] = math.min(widths[j], w) end
+				if w < M.NarrowWidth then cost += M.NarrowCost * step end
+			end
+			for _, b in ipairs(nav.bad) do
+				if Flat(pts[i], b.pos).Magnitude < 6 and math.abs(pts[i].Y - b.pos.Y) < 5 then cost += M.BadCost end
+			end
+		end
+		-- đang lao nhanh mà tuyến bắt quay ngược thì rất khó đi
+		local d = state.drive
+		if d and pts[2] then
+			local first = Flat(pts[1], pts[2])
+			if first.Magnitude > 0.1 then
+				local heading = Vector3.new(math.sin(d.velYaw), 0, math.cos(d.velYaw))
+				cost += math.acos(math.clamp(first.Unit:Dot(heading), -1, 1)) * d.speed * M.MomentumCost
+			end
+		end
+		local left = Flat(pts[#pts], goal).Magnitude
+		local rise = math.abs(pts[#pts].Y - goal.Y)
+		if left > 6 or rise > 4 then cost += 500 + left * 3 + rise * 12 end -- không tới được đích / sai tầng
+		return {pts = pts, turns = turns, widths = widths, clear = clear, cost = cost}
+	end
+
+	-- ===== ĐỒ THỊ CHUYỂN TẦNG: nhớ các cầu thang / dốc đã tìm ra =====
+	TPath.links = {}
+
+	local function Learn(pts)
+		local i = 1
+		while i < #pts do
+			local sign = math.sign(pts[i + 1].Y - pts[i].Y)
+			local j = i
+			while j < #pts and math.abs(pts[j + 1].Y - pts[j].Y) > 0.6 and math.sign(pts[j + 1].Y - pts[j].Y) == sign do j += 1 end
+			if j > i and math.abs(pts[j].Y - pts[i].Y) >= 5 then
+				local known = false
+				for _, l in ipairs(TPath.links) do
+					if ((l.a - pts[i]).Magnitude < 8 and (l.b - pts[j]).Magnitude < 8)
+						or ((l.b - pts[i]).Magnitude < 8 and (l.a - pts[j]).Magnitude < 8) then known = true break end
+				end
+				if not known then
+					table.insert(TPath.links, {a = pts[i], b = pts[j], path = table.move(pts, i, j, 1, {})})
+					if #TPath.links > 40 then table.remove(TPath.links, 1) end
+				end
+			end
+			i = math.max(j, i + 1)
+		end
+	end
+
+	local function Leg(a, b, params, abort, bad, cell, margin)
+		if not cell then
+			local path = game:GetService("PathfindingService"):CreatePath({
+				AgentRadius = CFG.BodyRadius, AgentHeight = CFG.BodyHeight, AgentCanJump = false, WaypointSpacing = 4,
+			})
+			local ok = pcall(function() path:ComputeAsync(a, b) end)
+			if ok and path.Status == Enum.PathStatus.Success then
+				local out = {}
+				for _, w in ipairs(path:GetWaypoints()) do table.insert(out, w.Position) end
+				return out
+			end
+		end
+		local ok, wps = pcall(AStar, a, b + Vector3.new(0, 3, 0), params, abort, bad, cell, margin)
+		if ok and wps and not wps.Partial then
+			local out = {}
+			for _, w in ipairs(wps) do table.insert(out, w.Position) end
+			return out
+		end
+		return nil
+	end
+
+	local Graph = {rooms = {}, version = 0}
+
+	local function Unlink(rec)
+		for _, c in ipairs(rec.conns) do c:Disconnect() end
+		table.clear(rec.conns)
+	end
+
+	local function Watch(rec)
+		local door = rec.room:FindFirstChild("Door")
+		if not door then return end
+		for _, part in ipairs(door:GetDescendants()) do
+			if part:IsA("BasePart") then
+				table.insert(rec.conns, part:GetPropertyChangedSignal("CanCollide"):Connect(function()
+					table.clear(rec.penalty)
+					table.clear(rec.legs)
+					Graph.version += 1
+				end))
+			end
+		end
+	end
+
+	local function Measure(rec)
+		local room = rec.room
+		local entrance, exit = room:FindFirstChild("RoomEntrance"), room:FindFirstChild("RoomExit")
+		local nodes = {}
+		local folder = room:FindFirstChild("PathfindNodes")
+		if folder then
+			for _, n in ipairs(folder:GetChildren()) do
+				if n:IsA("BasePart") then table.insert(nodes, n) end
+			end
+			table.sort(nodes, function(x, y) return (tonumber(x.Name) or 0) < (tonumber(y.Name) or 0) end)
+		end
+		entrance, exit = entrance or nodes[1], exit or nodes[#nodes]
+		if not entrance or not exit then return false end
+		rec.entrance, rec.exit = entrance.Position, exit.Position
+		local length, last = 0, rec.entrance
+		for _, n in ipairs(nodes) do
+			length += (n.Position - last).Magnitude
+			last = n.Position
+		end
+		rec.length = length + (rec.exit - last).Magnitude
+		rec.cf, rec.size = room:GetBoundingBox()
+		return true
+	end
+
+	function Graph.Sync()
+		local alive = {}
+		for _, room in ipairs(CurrentRooms:GetChildren()) do
+			alive[room] = true
+			local rec = Graph.rooms[room]
+			if not rec then
+				rec = {room = room, index = tonumber(room.Name), conns = {}, penalty = {}, legs = {}, at = 0}
+				Graph.rooms[room] = rec
+				Graph.version += 1
+			end
+			if os.clock() - rec.at > (rec.ready and 5 or 0.5) then
+				rec.at = os.clock()
+				rec.ready = Measure(rec)
+				if #rec.conns == 0 then Watch(rec) end
+			end
+		end
+		for room, rec in pairs(Graph.rooms) do
+			if not alive[room] then
+				Unlink(rec)
+				Graph.rooms[room] = nil
+				Graph.version += 1
+			end
+		end
+	end
+
+	CurrentRooms.ChildRemoved:Connect(function(room)
+		local rec = Graph.rooms[room]
+		if rec then
+			Unlink(rec)
+			Graph.rooms[room] = nil
+			Graph.version += 1
+		end
+	end)
+	CurrentRooms.ChildAdded:Connect(function() Graph.version += 1 end)
+
+	local function RoomAt(pos)
+		local best, volume = nil, math.huge
+		for _, rec in pairs(Graph.rooms) do
+			if rec.ready then
+				local p = rec.cf:PointToObjectSpace(pos)
+				local v = rec.size.X * rec.size.Y * rec.size.Z
+				if v < volume and math.abs(p.X) <= rec.size.X / 2 and math.abs(p.Y) <= rec.size.Y / 2 + 3
+					and math.abs(p.Z) <= rec.size.Z / 2 then
+					best, volume = rec, v
+				end
+			end
+		end
+		return best
+	end
+
+	function Graph.Route(from, to)
+		Graph.Sync()
+		local first, last = RoomAt(from), RoomAt(to)
+		if not first or not last or first == last then return nil end
+
+		local portals = {}
+		for _, rec in pairs(Graph.rooms) do
+			if rec.ready then
+				table.insert(portals, {rec = rec, side = "entrance", pos = rec.entrance})
+				table.insert(portals, {rec = rec, side = "exit", pos = rec.exit})
+			end
+		end
+
+		local function Cost(a, b)
+			if a.rec == b.rec then return math.max(a.rec.length, (a.pos - b.pos).Magnitude) end
+			local gap = (a.pos - b.pos).Magnitude
+			local low, high = a, b
+			if (a.rec.index or 0) > (b.rec.index or 0) then low, high = b, a end
+			local chained = low.rec.index and high.rec.index == low.rec.index + 1
+				and low.side == "exit" and high.side == "entrance"
+			if gap <= 10 or (chained and gap <= 60) then return gap + 0.1 end
+			return nil
+		end
+
+		local heap, cost, parent, done = {}, {}, {}, {}
+		local function Open(p, g, prev)
+			local penalty = p.rec.penalty[p.side]
+			if penalty and os.clock() < penalty then g += 500 end
+			if not cost[p] or g < cost[p] then
+				cost[p], parent[p] = g, prev
+				Push(heap, p, g + (p.pos - to).Magnitude)
+			end
+		end
+		for _, p in ipairs(portals) do
+			if p.rec == first then Open(p, (p.pos - from).Magnitude) end
+		end
+
+		while true do
+			local cur = Pop(heap)
+			if not cur then return nil end
+			if done[cur] then continue end
+			done[cur] = true
+			if cur.rec == last then
+				local chain = {}
+				while cur do
+					table.insert(chain, 1, cur)
+					cur = parent[cur]
+				end
+				return chain
+			end
+			for _, p in ipairs(portals) do
+				if not done[p] and p ~= cur then
+					local c = Cost(cur, p)
+					if c then Open(p, cost[cur] + c, cur) end
+				end
+			end
+		end
+	end
+
+	function Graph.Penalize(pos)
+		for _, rec in pairs(Graph.rooms) do
+			for _, side in ipairs({"entrance", "exit"}) do
+				if rec[side] and (rec[side] - pos).Magnitude < 8 then
+					rec.penalty[side] = os.clock() + 10
+					table.clear(rec.legs)
+				end
+			end
+		end
+	end
+
+	local function StillClear(pts, params)
+		for i = 1, #pts - 1 do
+			if not BoxClear(pts[i] + UP, pts[i + 1] - pts[i], params) then return false end
+		end
+		return FloorAt(pts[1], params) ~= nil and FloorAt(pts[#pts], params) ~= nil
+	end
+
+	local function HierPath(feet, goal, params, abort, nav)
+		local chain = Graph.Route(feet, goal)
+		if not chain then return nil end
+		local out, from, prev = {feet}, feet, nil
+		for i = 1, #chain + 1 do
+			local portal = chain[i]
+			local to = goal
+			if portal then to = FloorAt(portal.pos, params) end
+			if not to then return nil end
+			if (to - from).Magnitude > 4 then
+				local cache, key, leg = nil, nil, nil
+				if portal and prev and prev.rec == portal.rec then
+					cache, key = portal.rec.legs, prev.side .. portal.side
+					leg = cache[key]
+					if leg and not StillClear(leg, params) then leg = nil end
+				end
+				if not leg then
+					leg = Leg(from, to, params, abort, nav.bad)
+					if abort() then return nil end
+					if not leg then
+						if portal then portal.rec.penalty[portal.side] = os.clock() + 10 end
+						return nil
+					end
+					if cache then cache[key] = leg end
+				end
+				for k = 2, #leg do table.insert(out, leg[k]) end
+				from = to
+			end
+			prev = portal
+		end
+		return out
+	end
+
+	local function Reaches(pts, ground, params)
+		local last = pts[#pts]
+		if Flat(last, ground).Magnitude > 6 or math.abs(last.Y - ground.Y) > 4 then return false end
+		return not Solid(last + UP, ground - last, params)
+	end
+
+	local function Blocked(pts, params)
+		for i = 1, #pts - 1 do
+			local r = Solid(pts[i] + UP, pts[i + 1] - pts[i], params)
+			if r and math.abs(r.Normal.Y) < 0.6 then return true end
+		end
+		return false
+	end
+
+	local function CurrentRoute(model, state, nav, ground, params)
+		local route = nav.route
+		if not route or nav.dirty or nav.idx > #route.pts then return nil end
+		local hover = state.drive and state.drive.hover or 3
+		local rest = {model:GetPivot().Position - Vector3.new(0, hover, 0)}
+		table.move(route.pts, nav.idx, #route.pts, 2, rest)
+		if not Reaches(rest, ground, params) or Blocked(rest, params) then return nil end
+		return Analyze(rest, ground, params, nav, state)
+	end
+
+	local function Reject(nav, goal)
+		local M = TPath.MOVE
+		local route = nav.route
+		if route then
+			local last = route.pts[#route.pts]
+			if nav.dirty or Flat(last, goal).Magnitude > M.NavRepath * 2 or math.abs(last.Y - goal.Y) > 4 then
+				nav.route = nil
+			end
+		end
+		nav.goal, nav.review = goal, false
+		nav.fails += 1
+		nav.nextPlan = os.clock() + math.min(0.5 * nav.fails, 3)
+		if not nav.route and nav.fails >= M.MaxRetries then
+			nav.gaveUp, nav.fails = true, 0
+			nav.giveUps = (nav.giveUps or 0) + 1
+			nav.nextPlan = os.clock() + math.min(3 * nav.giveUps, 12)
+		end
+	end
+
+	local function Apply(model, state, nav, pts, goal, params)
+		if nav.conn then nav.conn:Disconnect() nav.conn = nil end
+		local ground = FloorAt(goal, params) or goal
+		nav.route, nav.idx, nav.goal = Analyze(pts, ground, params, nav, state), 2, goal
+		nav.best, nav.progressAt, nav.blocked = math.huge, os.clock(), 0
+		nav.staged, nav.staging = nil, nil
+	end
+
+	local function Repair(model, state, nav, feet, goal, tail)
+		local pts = nav.route.pts
+		local join
+		if tail then
+			local near = 30
+			for i = nav.idx + 1, #pts do
+				local dist = (pts[i] - goal).Magnitude
+				if dist < near then join, near = i, dist end
+			end
+		else
+			local dist = 0
+			for i = nav.idx + 1, #pts do
+				dist += (pts[i] - pts[i - 1]).Magnitude
+				join = i
+				if dist >= 16 then break end
+			end
+		end
+		if not join then return false end
+		nav.busy = true
+		nav.request = (nav.request or 0) + 1
+		local id = nav.request
+		task.spawn(function()
+			local function abort() return not model.Parent or state.nav ~= nav or nav.request ~= id end
+			local params = Params(model)
+			local ground = FloorAt(goal, params) or goal
+			local leg
+			if tail then
+				leg = Leg(pts[join], ground, params, abort, nav.bad)
+			else
+				leg = Leg(feet, pts[join], params, abort, nav.bad, 2, 24)
+			end
+			if abort() then return end
+			nav.busy = false
+			if not nav.route or nav.route.pts ~= pts then return end
+			if not leg then
+				nav.dirty = true
+				return
+			end
+			local out
+			if tail then
+				out = table.move(pts, math.max(nav.idx - 1, 1), join, 1, {})
+				table.move(leg, 2, #leg, #out + 1, out)
+			else
+				out = leg
+				table.move(pts, join + 1, #pts, #out + 1, out)
+			end
+			if #out < 2 then
+				nav.dirty = true
+				return
+			end
+			local check = Params(model, true)
+			local live = nav.live or goal
+			if Blocked(leg, check) or (tail and not Reaches(out, FloorAt(live, params) or live, check)) then
+				if tail then nav.noTail = true else nav.dirty = true end
+				return
+			end
+			Apply(model, state, nav, out, tail and goal or nav.goal, params)
+		end)
+		return true
+	end
+
+	-- đi qua một cầu thang đã nhớ: tới chân thang -> leo -> đi tiếp tới đích
+	local function ViaLinks(feet, goal, params, abort, nav, add)
+		local list = {}
+		for _, l in ipairs(TPath.links) do
+			for _, rev in ipairs({false, true}) do
+				local from, to = rev and l.b or l.a, rev and l.a or l.b
+				local used = false
+				for _, b in ipairs(nav.bad) do
+					if (b.pos - from).Magnitude < 8 then used = true break end
+				end
+				if not used and math.abs(from.Y - feet.Y) < 5 and math.abs(to.Y - goal.Y) < math.abs(feet.Y - goal.Y)
+					and FloorAt(from, params) and FloorAt(to, params) then -- phòng cũ có thể đã bị xóa
+					table.insert(list, {link = l, rev = rev, from = from, to = to,
+						score = (from - feet).Magnitude + (goal - to).Magnitude})
+				end
+			end
+		end
+		table.sort(list, function(a, b) return a.score < b.score end)
+
+		for i = 1, math.min(3, #list) do
+			local c = list[i]
+			local first = Leg(feet, c.from, params, abort, nav.bad)
+			if abort() then return end
+			local last = first and Leg(c.to, goal, params, abort, nav.bad)
+			if abort() then return end
+			if first and last then
+				local mid = c.link.path
+				for k = 1, #mid do table.insert(first, mid[c.rev and #mid - k + 1 or k]) end
+				table.move(last, 1, #last, #first + 1, first)
+				add(first)
+			end
+		end
+	end
+
+	local function PlanNav(model, state, nav, feet, goal)
+		nav.busy = true
+		nav.request = (nav.request or 0) + 1
+		local id = nav.request
+		task.spawn(function()
+			local M = TPath.MOVE
+			local function abort() return not model.Parent or state.nav ~= nav or nav.request ~= id end
+			local params = Params(model)
+			local ground = FloorAt(goal, params) or goal
+			local routes, complete = {}, false
+
+			local function Add(pts, path)
+				if #pts < 2 then return end
+				local route = Analyze(pts, ground, params, nav, state)
+				local check = Params(model, true)
+				if not Reaches(route.pts, ground, check) or Blocked(route.pts, check) then return end
+				route.path = path
+				table.insert(routes, route)
+				complete = true
+			end
+
+			nav.version = Graph.version
+			local hier = HierPath(feet, ground, params, abort, nav)
+			if abort() then return end
+			if hier then Add(hier) end
+
+			-- tuyến rộng rãi và tuyến len lỏi
+			local length = math.huge
+			if routes[1] then
+				length = 0
+				for i = 2, #routes[1].pts do length += (routes[1].pts[i] - routes[1].pts[i - 1]).Magnitude end
+			end
+			for _, radius in ipairs(length <= (ground - feet).Magnitude * 1.6 and {} or {3.5, CFG.BodyRadius}) do
+				local path = game:GetService("PathfindingService"):CreatePath({
+					AgentRadius = radius, AgentHeight = CFG.BodyHeight, AgentCanJump = false, WaypointSpacing = 4,
+				})
+				local ok = pcall(function() path:ComputeAsync(feet, ground) end)
+				if abort() then return end
+				if ok and path.Status == Enum.PathStatus.Success then
+					local pts = {}
+					for _, w in ipairs(path:GetWaypoints()) do table.insert(pts, w.Position) end
+					Add(pts, path)
+				end
+			end
+			-- A* riêng: khi Roblox bó tay, hoặc vừa kẹt nên cần đường khác hẳn
+			if not complete or nav.fails > 0 then
+				local ok, wps = pcall(AStar, feet, goal, params, abort, nav.bad)
+				if ok and wps and not wps.Partial then
+					local pts = {}
+					for _, w in ipairs(wps) do table.insert(pts, w.Position) end
+					Add(pts, nil)
+				end
+			end
+
+			-- lối quá hẹp so với lưới 4 stud: dò lại bằng lưới mịn
+			if not complete then
+				local ok, wps = pcall(AStar, feet, goal, params, abort, nav.bad, 2, 60)
+				if ok and wps and not wps.Partial then
+					local pts = {}
+					for _, w in ipairs(wps) do table.insert(pts, w.Position) end
+					Add(pts, nil)
+				end
+			end
+
+			-- khác tầng mà chưa có đường: thử các cầu thang đã biết
+			if not complete and math.abs(ground.Y - feet.Y) > 4 then
+				ViaLinks(feet, ground, params, abort, nav, function(pts) Add(pts, nil) end)
+			end
+
+			nav.busy = false
+			if abort() then return end
+			local live = nav.live or goal
+			local liveGround = FloorAt(live, params) or live
+			local check = Params(model, true)
+			local current = CurrentRoute(model, state, nav, liveGround, check)
+			if #routes == 0 then
+				if current then
+					nav.goal, nav.review, nav.nextPlan = live, false, os.clock() + M.PlanCooldown
+				else
+					Reject(nav, live)
+				end
+				return
+			end
+			table.sort(routes, function(a, b) return a.cost < b.cost end)
+			-- chỉ bốc trong các tuyến đủ tốt; tuyến rẻ hơn vẫn dễ được chọn hơn
+			local limit = routes[1].cost * (1 + M.RouteSlack) + 5
+			local total, weights = 0, {}
+			for i, route in ipairs(routes) do
+				if route.cost > limit then break end
+				weights[i] = math.exp(-(route.cost - routes[1].cost) / (routes[1].cost * 0.12 + 5))
+				total += weights[i]
+			end
+			local roll, pick = math.random() * total, routes[1]
+			for i, w in ipairs(weights) do
+				roll -= w
+				if roll <= 0 then pick = routes[i] break end
+			end
+
+			local hover = state.drive and state.drive.hover or 3
+			local now = model:GetPivot().Position - Vector3.new(0, hover, 0)
+			local tolerance = current and math.max(M.NavRepath * 1.5, Flat(now, live).Magnitude * 0.25) or 40
+			if math.abs(liveGround.Y - ground.Y) > 4 or Flat(ground, liveGround).Magnitude > tolerance then
+				nav.nextPlan = os.clock() + 0.1
+				return
+			end
+			if current and pick.cost > current.cost * (1 - M.SwitchGain) then
+				nav.goal, nav.review, nav.nextPlan = live, false, os.clock() + M.PlanCooldown
+				return
+			end
+
+			local idx = 2
+			while idx < #pick.pts and Flat(now, pick.pts[idx]).Magnitude < 12 and math.abs(pick.pts[idx].Y - now.Y) < 4
+				and BoxClear(now + UP, pick.pts[idx + 1] - now, params) do
+				idx += 1
+			end
+
+			if nav.conn then nav.conn:Disconnect() nav.conn = nil end
+			Learn(pick.pts)
+			nav.route, nav.idx, nav.goal, nav.dirty = pick, idx, goal, false
+			nav.review, nav.noTail = false, false
+			nav.best, nav.progressAt, nav.blocked = math.huge, os.clock(), 0
+			nav.staged, nav.staging = nil, nil
+			nav.nextPlan = os.clock() + M.PlanCooldown
+			-- tuyến khó mà đang nhanh: hãm lại "ngó đường" một chút
+			local d = state.drive
+			if d and d.speed > M.CornerSpeed and (pick.turns[2] or 0) + (pick.turns[3] or 0) > 1.2 then
+				nav.thinkUntil = os.clock() + 0.2 + math.random() * 0.3
+			end
+			if pick.path then
+				nav.conn = pick.path.Blocked:Connect(function(i)
+					if i >= nav.idx then
+						nav.dirty = true
+						if pick.pts[i] then table.insert(nav.bad, {pos = pick.pts[i], at = os.clock()}) end
+					end
+				end)
+			end
+		end)
+	end
+
+	-- điểm nằm cách entity "length" stud dọc theo tuyến
+	local function Carrot(pts, idx, pos, length)
+		local from = pos
+		for i = idx, #pts do
+			local seg = Flat(from, pts[i])
+			if i > idx and pts[i - 1] and (math.abs(pts[i].Y - pts[i - 1].Y) > 1.2)
+				~= (i > 2 and math.abs(pts[i - 1].Y - pts[i - 2].Y) > 1.2) then
+				return pts[i - 1] -- tới đúng cửa thang rồi mới rẽ
+			end
+			if seg.Magnitude >= length then return from + seg.Unit * length end
+			length -= seg.Magnitude
+			from = Vector3.new(pts[i].X, pts[i].Y, pts[i].Z)
+		end
+		return pts[#pts]
+	end
+
+	-- hướng thoáng nhất để lùi ra khi kẹt
+	local function OpenSpot(pos, params)
+		local best, bestFree = nil, 0
+		local offset = math.random() * math.pi
+		for i = 0, 7 do
+			local a = offset + i * math.pi / 4
+			local dir = Vector3.new(math.sin(a), 0, math.cos(a))
+			local r = workspace:Raycast(pos, dir * 14, params)
+			local free = r and (r.Position - pos).Magnitude or 14
+			if free > bestFree then best, bestFree = dir, free end
+		end
+		return best and pos + best * math.clamp(bestFree - 2, 1, 8)
+	end
+
+	-- gọi mỗi frame; true = đã tới nơi
+	function TPath.Follow(model, state, goal, dt, opts)
+		local M = TPath.MOVE
+		local now = os.clock()
+		local pos = model:GetPivot().Position
+		local params = Params(model)
+		local toGoal = Flat(pos, goal)
+		if toGoal.Magnitude <= M.ArriveRadius and math.abs(goal.Y - pos.Y) < 5
+			and not workspace:Raycast(pos, goal - pos, params) then
+			TPath.StopNav(state)
+			return true
+		end
+
+		local nav = state.nav
+		if not nav then
+			nav = {nextPlan = 0, fails = 0, bad = {}, idx = 2, blocked = 0, scale = 1, nextCheck = 0}
+			state.nav = nav
+			nav.died = model.Destroying:Connect(function() TPath.StopNav(state) end)
+		end
+		for i = #nav.bad, 1, -1 do
+			if now - nav.bad[i].at > 15 then table.remove(nav.bad, i) end
+		end
+		local d = state.drive
+		local hover = d and d.hover or 3
+		nav.live = goal
+
+		-- chỉ tính lại khi cần: chưa có đường, đường hỏng, hoặc đích dời đủ xa
+		local moved = nav.goal and (goal - nav.goal).Magnitude or 0
+		local impacted = d ~= nil and now < d.impactUntil
+		if not nav.reconsiderAt or now >= nav.reconsiderAt then
+			-- thỉnh thoảng xem lại đường (khoảng cách thời gian dài để không do dự liên tục)
+			if nav.reconsiderAt and nav.route and not impacted and toGoal.Magnitude > 25
+				and math.random() < M.ReconsiderChance then
+				nav.review = true
+			end
+			nav.reconsiderAt = now + Range(M.ReconsiderTime)
+		end
+		if impacted then nav.progressAt, nav.blocked = now, 0 end
+		if nav.route and nav.version ~= Graph.version then nav.version, nav.review = Graph.version, true end
+		if not nav.busy and now >= nav.nextPlan and (not nav.route or (not impacted
+			and (nav.dirty or nav.review or moved > math.max(M.NavRepath, toGoal.Magnitude * 0.15)
+				or (nav.goal and math.abs(goal.Y - nav.goal.Y) > 4)))) then
+			local tail = nav.route and not nav.dirty and not nav.review and not nav.noTail and math.abs(goal.Y - nav.goal.Y) <= 4
+			if tail and Repair(model, state, nav, pos - Vector3.new(0, hover, 0), goal, true) then
+				nav.nextPlan = now + M.PlanCooldown
+			else
+				PlanNav(model, state, nav, pos - Vector3.new(0, hover, 0), goal)
+			end
+		end
+
+		-- đang gỡ kẹt
+		if nav.recoverUntil then
+			if now < nav.recoverUntil and nav.recoverAim and Flat(pos, nav.recoverAim).Magnitude > 2 then
+				TPath.Drive(model, state, nav.recoverAim, dt, {limit = 10, calm = true, narrow = true})
+				return false
+			end
+			nav.recoverUntil, nav.dirty, nav.progressAt = nil, true, now
+		end
+
+		local route = nav.route
+		if not route then
+			TPath.Drive(model, state, nil, dt, opts) -- chưa có đường: phanh chờ, không đâm xuyên tường
+			return false
+		end
+		local pts = route.pts
+
+		-- bỏ qua điểm đã tới hoặc đã vượt qua
+		local reach = math.max(2.5, (d and d.speed or 0) * 0.12)
+		while nav.idx < #pts do
+			local p, q = pts[nav.idx], pts[nav.idx + 1]
+			local gap = Flat(pos, p).Magnitude
+			local level = math.abs(p.Y - (pos.Y - hover)) < 4 -- cùng độ cao mới tính là đã qua
+			if level and (gap <= reach or (gap < 7 and Flat(p, pos):Dot(Flat(p, q)) > 0)) then
+				nav.idx += 1
+			else
+				break
+			end
+		end
+
+		-- bám một điểm chạy trước trên tuyến để đi thành đường cong
+		local wp = pts[nav.idx]
+		local center = pos + Vector3.new(0, HALF - hover, 0)
+		local width = math.min(route.widths[nav.idx] or 24, route.widths[nav.idx - 1] or 24)
+		local narrow = width < M.NarrowWidth
+		-- đang ở / sắp tới cầu thang, dốc?
+		local feet = pos - Vector3.new(0, hover, 0)
+		local climb, ahead, last = 0, 0, feet
+		for i = nav.idx, math.min(#pts, nav.idx + 3) do
+			ahead += Flat(last, pts[i]).Magnitude
+			local dy = pts[i].Y - last.Y
+			if math.abs(dy) > 1.2 then climb = dy break end
+			if ahead > 9 then break end
+			last = pts[i]
+		end
+		local stair = climb ~= 0
+		local length = math.clamp((d and d.speed or 0) * 0.35 + 3, 4, stair and 5 or narrow and 7 or 14)
+		local function Fits(target)
+			local flat = Flat(pos, target)
+			local rise = stair and math.clamp(target.Y - feet.Y, -6, 6) or 0
+			return BoxClear(center, Vector3.new(flat.X, rise, flat.Z), params)
+		end
+		if now >= nav.nextCheck then
+			nav.nextCheck = now + 0.1
+			if Fits(Carrot(pts, nav.idx, pos, length)) then
+				nav.scale = 1
+			elseif Fits(Carrot(pts, nav.idx, pos, length / 2)) then
+				nav.scale = 0.5
+			else
+				nav.scale = 0
+			end
+			if nav.scale == 0 and not Fits(wp) and not Walkable(feet, wp, params) then
+				nav.blocked += 1
+			else
+				nav.blocked = 0
+			end
+		end
+		if not nav.busy and not impacted and now >= (nav.nextScan or 0) then
+			nav.nextScan = now + 0.4
+			for i = nav.idx, math.min(#pts - 1, nav.idx + 3) do
+				if route.clear[i] and not BoxClear(pts[i] + UP, pts[i + 1] - pts[i], params) then
+					route.clear[i] = false
+					if (nav.repairs or 0) < 2 and Repair(model, state, nav, feet, goal, false) then
+						nav.repairs = (nav.repairs or 0) + 1
+					else
+						nav.dirty = true
+					end
+					break
+				end
+			end
+		end
+		local aim = nav.scale > 0 and Carrot(pts, nav.idx, pos, length * nav.scale) or wp
+
+		-- nhìn trước vài khúc cua để phanh từ sớm
+		local mood = state.mood
+		local speed = (opts.speed or M.PathSpeed) * (mood and not opts.calm and mood.top or 1)
+		local cornerK = mood and not opts.calm and mood.corner or 1
+		local limit, dist, from = speed, 0, pos
+		for i = nav.idx, math.min(#pts, nav.idx + 6) do
+			dist += Flat(from, pts[i]).Magnitude
+			from = pts[i]
+			local v = speed + (math.min(speed, M.CornerSpeed * 0.8 * cornerK) - speed) * math.clamp(route.turns[i] / 1.6, 0, 1)
+			if route.widths[i] < M.NarrowWidth then v = math.min(v, M.NarrowSpeed) end
+			local dy = i > 1 and pts[i].Y - pts[i - 1].Y or 0
+			if math.abs(dy) > 1.2 then v = math.min(v, dy > 0 and M.StairUpSpeed or M.StairDownSpeed) end
+			if i == #pts then v = 6 end
+			limit = math.min(limit, math.sqrt(v ^ 2 + 2 * M.Brake * 0.4 * dist))
+		end
+		for j = nav.idx, math.min(#pts - 1, nav.idx + 2) do
+			local pass = Flat(pts[j], pts[j + 1])
+			local steps = math.abs(pts[j + 1].Y - pts[j].Y) > 1.2
+			if d and (steps or route.widths[j] < M.NarrowWidth) and pass.Magnitude > 0.1 then
+				narrow = narrow or route.widths[j] < M.NarrowWidth
+				local off = math.acos(math.clamp(Dir(d.velYaw):Dot(pass.Unit), -1, 1))
+				limit = math.min(limit, M.NarrowSpeed - (M.NarrowSpeed - M.CornerSpeed * 0.6) * math.clamp(off / 1.5, 0, 1))
+				-- góc vào quá chéo: lùi ra điểm chuẩn bị trước miệng lối
+				local gap = Flat(pos, pts[j]).Magnitude
+				if off > (steps and 0.6 or 0.9) and gap > 2 and gap < 12 and nav.staged ~= j then
+					local entry = pts[j] - pass.Unit * M.StageDistance
+					if BoxClear(center, Flat(pos, entry), params) then
+						nav.staged, nav.staging, nav.stageUntil = j, entry, now + 1.2
+					end
+				end
+				break
+			end
+		end
+		if nav.staging then
+			if now < nav.stageUntil and Flat(pos, nav.staging).Magnitude > 2 then
+				aim, limit = nav.staging, math.min(limit, M.CornerSpeed * 0.7)
+			else
+				nav.staging = nil
+			end
+		end
+		if stair then limit = math.min(limit, climb > 0 and M.StairUpSpeed or M.StairDownSpeed) end
+		if nav.thinkUntil and now < nav.thinkUntil then limit = math.min(limit, M.ObserveSpeed) end
+		model:SetAttribute("NavInfo", stair and (climb > 0 and "StairsUp" or "StairsDown") or narrow and "Narrow" or limit < speed * 0.6 and "Brake" or "Open")
+
+		TPath.Drive(model, state, aim, dt, {
+			limit = limit, grip = opts.grip, accel = opts.accel,
+			calm = opts.calm or narrow or stair, narrow = narrow or stair, stair = stair,
+		})
+
+		-- kẹt = lâu không tiến thêm DỌC THEO TUYẾN (trượt tạm thời không tính)
+		local newPos = model:GetPivot().Position
+		local remain = Flat(newPos, pts[nav.idx]).Magnitude
+		for i = nav.idx + 1, #pts do remain += Flat(pts[i - 1], pts[i]).Magnitude end
+		if remain < (nav.best or math.huge) - 1.5 then
+			if nav.best and nav.best < math.huge then nav.fails, nav.repairs, nav.giveUps = 0, 0, 0 end
+			nav.best, nav.progressAt = remain, now
+		end
+
+		local atEnd = nav.idx >= #pts and Flat(newPos, pts[#pts]).Magnitude <= reach
+		if not nav.busy and (atEnd or nav.blocked >= 6 or now - (nav.progressAt or now) > M.StuckTime) then
+			table.insert(nav.bad, {pos = wp, at = now})
+			nav.fails += 1
+			Graph.Penalize(wp)
+			nav.blocked, nav.progressAt, nav.best = 0, now, math.huge
+			if nav.fails >= M.MaxRetries then
+				-- thử nhiều lần vẫn hỏng: nghỉ một lúc rồi tính lại từ đầu
+				nav.gaveUp, nav.route, nav.fails, nav.bad = true, nil, 0, {}
+				nav.giveUps = (nav.giveUps or 0) + 1
+				nav.nextPlan = now + math.min(3 * nav.giveUps, 12)
+			else
+				local wrongLevel = math.abs(wp.Y - (newPos.Y - hover)) >= 4
+				model:SetAttribute("NavFail", wrongLevel and "Elevation" or stair and "Stairs" or "Blocked")
+				-- kẹt ở thang / lệch tầng: lùi về điểm trước đó để vào lại cho thẳng
+				local back = (wrongLevel or stair) and pts[nav.idx - 1]
+				nav.recoverAim = back and back + Vector3.new(0, hover, 0) or OpenSpot(newPos, params)
+				nav.recoverUntil = now + (back and 1.2 or 0.7)
+			end
+		end
+		return false
+	end
+
+	-- true = frame này đang pathfinding, false = đã thấy người chơi (để entity bay)
+	function TPath.Step(model, char, hrp, state, dt)
+		local pos = model:GetPivot().Position
+		local params = Params(model)
+		local tp = state.tp
+		local floor = FloorAt(pos, params)
+		local hover = tp and tp.hover or math.clamp(floor and pos.Y - floor.Y or 3, 2, 6)
+		local center = pos + Vector3.new(0, HALF - hover, 0)
+
+		if tp then
+			if ClearDash(model, char, hrp, center, params) then
+				state.tp = nil
+				TPath.StopNav(state)
+				return false
+			end
+		else
+			if ClearDash(model, char, hrp, center, params) then return false end
+			local alpha = math.clamp((hrp.Position - pos).Magnitude / CFG.WaitFar, 0, 1)
+			tp = {
+				hover = hover, bad = {},
+				strict = math.random() < CFG.ClearSpotChance,
+				waitUntil = os.clock() + CFG.WaitMin + (CFG.WaitMax - CFG.WaitMin) * alpha,
+			}
+			state.tp = tp
+		end
+
+		if os.clock() < tp.waitUntil then
+			TPath.Drive(model, state, nil, dt, {})
+			return true
+		end
+
+		if tp.goal and (tp.goal - hrp.Position).Magnitude > CFG.Radius[2] + 10 then tp.goal = nil end
+		if tp.strict and not tp.goal then
+			local spots = ClearSpots(char, hrp, params, tp.bad)
+			table.sort(spots, function(a, b) return (a - pos).Magnitude < (b - pos).Magnitude end)
+			tp.goal = spots[1]
+			if not tp.goal then tp.strict = false end
+		end
+
+		local arrived = TPath.Follow(model, state, tp.goal or hrp.Position, dt, {speed = TPath.MOVE.PathSpeed})
+		local failed = state.nav and state.nav.gaveUp
+		if arrived and TPath.CanSee(model, char) then
+			state.tp = nil
+			return false
+		end
+		if arrived or failed then
+			if failed then
+				state.nav.gaveUp = false
+				if tp.goal then table.insert(tp.bad, tp.goal) end
+			end
+			tp.goal, tp.strict = nil, false
+		end
+		return true
+	end
+end
+
+local function EntityMoveTo(model: Model, cframe: CFrame, speed: number)
+if CeaseActive then return end
+local reached = false
+local con
+local state = states[model]
+
+local hb = model:FindFirstChild("ChaseHitbox")
+
+if state and not model:GetAttribute("Despawning") then
+	state.nodeTarget = cframe.Position
+end
+
+if not hb and state and state.chasing and not state.lerpChase then
+hb = Instance.new("Part")
+hb.Name = "ChaseHitbox"
+hb.Size = Vector3.new(4, 4, 4)
+hb.Transparency = 1
+hb.Anchored = false
+hb.CanCollide = false
+hb.CanTouch = true
+hb.CanQuery = true
+hb.Massless = true
+hb.CFrame = model:GetBoundingBox()
+hb.Parent = model
+
+local weld = Instance.new("WeldConstraint")
+weld.Part0 = model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart", true)
+weld.Part1 = hb
+weld.Parent = hb
+
+end
+
+local function InHitbox(pos)
+local p = hb.CFrame:PointToObjectSpace(pos)
+return math.abs(p.X) <= 5
+and math.abs(p.Y) <= 5
+and math.abs(p.Z) <= 5
+end
+
+local total = (cframe.Position - model:GetPivot().Position).Magnitude
+local noiseSeed = (model:GetAttribute("SyncSeed") or 0) % 997 * 0.137 + cframe.Position.X * 0.011 + cframe.Position.Z * 0.017
+
+con = RunService.Heartbeat:Connect(function(dt)
+if not model.Parent then
+con:Disconnect()
+reached = true
+return
+end
+
+if state and (state.chasing or state.returning) then    
+	return    
+end    
+
+if model:GetAttribute("Paused") then    
+	return    
+end    
+
+local pivot = model:GetPivot()    
+local delta = cframe.Position - pivot.Position    
+local dist = delta.Magnitude    
+
+if dist <= 0.1 then    
+	model:PivotTo(cframe)    
+	con:Disconnect()    
+	reached = true    
+
+	if state then    
+		for _, room in next, CurrentRooms:GetChildren() do    
+			local entrance = room:FindFirstChild("RoomEntrance")    
+
+			if entrance and (entrance.Position - cframe.Position).Magnitude < 1 then    
+				state.room = room    
+				break    
+			end    
+		end    
+	end    
+
+	if state then state.nodeTarget = nil end
+
+	return    
+end    
+
+local wave = math.clamp(1 + math.noise((total - dist) / 28, noiseSeed) * 0.9, 0.65, 1.4)
+model:PivotTo(pivot + delta.Unit * math.min(speed * wave * dt, dist))
+
+end)
+
+repeat
+CHeartbeat()
+until reached
+
+end
+
+local function Earthquake()
+Modules.Main_Game.camShaker:ShakeOnce(4, 12, 1, 5)
+Modules.Main_Game.camShaker:ShakeOnce(10, 2, 3, 3)
+Assets.Earthquake.SoundEarthquake:Play()
+local v5 = CollectionService:GetTagged("PartCeiling")
+local v6 = {}
+for _, v7 in v5 do
+local v8 = v7.Size.Magnitude * 0.7
+local v9 = math.clamp(v8, 0, 150)
+for _, v10 in Assets.Earthquake.Particles:GetChildren() do
+local v11 = v10:Clone()
+v11.Parent = v7
+v11:Emit(v9 / 10)
+v11.Enabled = true
+table.insert(v6, v11)
+TrackInstance(v11)
+end
+end
+CWait(4)
+for _, v12 in v6 do
+v12.Enabled = false
+end
+end
+
+-- \ Setup // --
+
+for name, value in next, CONST.ATTR.PLAYER do
+LocalPlayer:SetAttribute(name, value)
+end
+
+LastRespawn = tick() - LocalPlayer:GetAttribute("SpawnProtection")
+
+LocalPlayer.CharacterAdded:Connect(OnCharacterAdded)
+
+-- \ Main // --
+
+Module.Create = function(self, config: any): any?
+local newConfig = ApplyConfigDefaults(config, CONST.DEFAULT.CONFIG)
+newConfig.Movement.Speed = CONST.BASE_ENTITY_SPEED / 100 * config.Movement.Speed
+
+-- Fetch entity model
+local asset = newConfig.Entity.Asset
+local success, entityModel = false, nil
+
+if typeof(asset) == "Instance" then
+success, entityModel = true, asset
+elseif typeof(asset) == "string" then
+success, entityModel = pcall(function()
+if asset:match("%.txt$") then
+local temp = "temp_entity.rbxmx"
+writefile(temp, game:HttpGet(asset))
+asset = temp
+end
+
+local instance: Instance? = LoadCustomInstance(asset)    
+    if typeof(instance) == "Instance" then    
+        if instance.ClassName ~= "Model" then    
+            error(string.format(    
+                debug.traceback("Entity model Instance invalid, expected Model but got '%s'"),    
+                instance.ClassName    
+            ))    
+            return    
+        end    
+	else    
+		error(debug.traceback("Failed to fetch entity model."))    
+		return    
+	end    
+	return instance    
+end)
+
+end
+if not (success and entityModel) then return end
+
+-- Entity model preparations
+local rootPart = entityModel.PrimaryPart or entityModel:FindFirstChildWhichIsA("BasePart", true)
+if not rootPart then return end
+
+rootPart.Anchored = true
+entityModel.PrimaryPart = rootPart
+
+local name = config.Entity.Name
+if typeof(name) == "string" and name ~= "" then
+entityModel.Name = name
+end
+
+for attr, val in next, CONST.ATTR.ENTITY do
+entityModel:SetAttribute(attr, val)
+end
+
+local c = Instance.new("Configuration")
+c.Name = "RoomsEntered"
+c.Parent = entityModel
+
+return {
+Model = entityModel,
+Config = newConfig,
+Debug = CloneTable(CONST.DEFAULT.DEBUG),
+SetCallback = function(self, key: string, callback: any)
+assert(typeof(key) == "string" and self.Debug[key], debug.traceback("Callback key is invalid."))
+assert(typeof(callback) == "function", debug.traceback("Callback must be a function."))
+if self.Debug[key] then
+self.Debug[key] = callback
+end
+end,
+RunCallback = function(self, key: string, ...: any?)
+local callback = self.Debug[key]
+if typeof(callback) == "function" then
+local success, result = pcall(callback, ...)
+if not success then
+error(debug.traceback(
+string.format(
+"Error in callback: '%s' for entity: '%s':\n%s",
+key,
+self.Config.Entity.Name,
+result
+)
+))
+end
+end
+end,
+IsAlive = function(self): boolean
+return self.Model and self.Model.Parent
+end,
+Pause = function(self)
+if self:IsAlive() then
+self.Model:SetAttribute("Paused", true)
+end
+end,
+Resume = function(self)
+if self:IsAlive() then
+self.ResumeFromRoomStart = true
+self.Model:SetAttribute("Paused", false)
+end
+end,
+Run = function(self, copyEntity: boolean)
+Module:Run(self, copyEntity)
+end,
+Despawn = function(self)
+if self:IsAlive() then
+self.Model:Destroy()
+local i = table.find(Module.ActiveEntities, self)
+if i then
+table.remove(Module.ActiveEntities, i)
+end
+task.spawn(self.RunCallback, self, "OnDespawned")
+end
+end
+}
+
+end
+
+Module.Run = function(self, entity: any, copyEntity: boolean)
+if copyEntity == true then
+self:Run(CloneTable(entity), false)
+return
+end
+
+-- Pre-run checks
+if entity.Model:GetAttribute("Running") then return end
+do
+local rebounding = entity.Config.Rebounding
+if
+rebounding.Enabled
+and (
+rebounding.Min <= 0
+or rebounding.Max <= 0
+or rebounding.Min > rebounding.Max
+)
+then
+error(string.format(
+debug.traceback("Invalid rebounding minmax values: %s - %s"),
+rebounding.Min,
+rebounding.Max
+))
+end
+end
+
+-- Setup
+local model = entity.Model
+local config = entity.Config
+local debug = entity.Debug
+
+model:SetAttribute("Running", true)
+self.ActiveEntities[#self.ActiveEntities + 1] = entity
+StartCeaseWatcher()
+
+local latestRoomNumber = ReplicatedStorage:WaitForChild("GameData"):WaitForChild("LatestRoom").Value
+local entityKey = tostring(config.Entity.Name):sub(1, 20)
+local seed = Sync.Seed("rush-" .. entityKey .. "-" .. latestRoomNumber)
+local netId = (entityKey .. "-" .. latestRoomNumber .. "-" .. seed):gsub("|", "")
+model:SetAttribute("SyncSeed", seed)
+
+-- Spawning
+local spawnPoint: BasePart? = nil
+do
+local rooms = CurrentRooms:GetChildren()
+if config.Movement.Reversed then
+spawnPoint = rooms[#rooms]:FindFirstChild("RoomExit")
+else
+spawnPoint = rooms[1]:FindFirstChild("RoomEntrance")
+end
+end
+if not spawnPoint then
+error(string.format(debug.traceback("Failed to find spawn point for entity: '%s'"), config.Entity.Name))
+end
+
+model:PivotTo(spawnPoint.CFrame + Vector3.new(0, config.Entity.HeightOffset, 0))
+model.Parent = workspace
+
+local state = {
+room = nil,
+chasing = false,
+returning = false,
+stopPos = nil,
+fly = false,
+lerpChase = false,
+pathChase = false,
+chasePath = nil,
+pathIdx = 1,
+nextPath = 0,
+pathSearching = false,
+dead = false,
+hit = false
+}
+
+states[model] = state
+
+-- ===== CHASE ĐỒNG BỘ, ĐỔI MỤC TIÊU THEO NGƯỜI GẦN NHẤT =====
+local SWITCH_MARGIN = 25   -- phải gần hơn mục tiêu cũ ít nhất 4 stud mới đổi
+local SWITCH_COOLDOWN = 0.7 -- giây, tránh đổi qua đổi lại liên tục
+local STALE = 4           -- giây không thấy heartbeat => coi như đã thoát
+
+local SIGHT_RANGE = 300   -- tầm nhìn tối đa (stud)
+
+local me = LocalPlayer.UserId
+local peers = {}          -- [userId] = {seen, ok}
+local owner = 0           -- UserId đang bị đuổi, 0 = không chase
+local netPos, netStop = nil, nil
+local lastSwitch = 0
+local slamCount = 0
+local Slam
+
+local function LocalParts()
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if hum and hrp and hum.Health > 0 then
+		return char, hum, hrp
+	end
+	return nil
+end
+
+local function RootOf(id)
+	local player = Players:GetPlayerByUserId(id)
+	local char = player and player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if hum and hum.Health > 0 then
+		return char:FindFirstChild("HumanoidRootPart"), char
+	end
+	return nil
+end
+
+local function Eligible(id)
+	local hrp, char = RootOf(id)
+	if not hrp or TPath.Hidden(char) then return false end
+	if id == me then return not state.hit end
+	local peer = peers[id]
+	return peer ~= nil and peer.ok and os.clock() - peer.seen < STALE
+end
+
+local function Nearest()
+	local best, bestDist = nil, math.huge
+	local from = model:GetPivot().Position
+	for _, player in ipairs(Players:GetPlayers()) do
+		local id = player.UserId
+		if Eligible(id) then
+			local d = (RootOf(id).Position - from).Magnitude
+			if d < bestDist then
+				best, bestDist = id, d
+			end
+		end
+	end
+	return best, bestDist
+end
+
+local send = Sync.Channel(netId, function()
+	return entity:IsAlive()
+end, function(name, arg, id, first)
+	if name == "here" and id and id ~= me then
+		peers[id] = {seen = os.clock(), ok = arg == 1}
+	elseif name == "target" then
+		if owner ~= arg then netPos = nil end
+		owner = arg
+	elseif name == "pos" and owner ~= me then
+		netPos = Sync.Unpack(arg)
+	elseif name == "hit" then
+		if not first then state.postSlam = true end
+	elseif name == "stop" then
+		netStop = Sync.Unpack(arg)
+	elseif name == "slam" and owner ~= me and not first then
+		task.spawn(Slam, arg)
+	end
+end)
+
+local function SetOwner(id)
+	owner, netPos, lastSwitch = id, nil, os.clock()
+	send("target", id)
+end
+
+-- báo mình có mặt
+task.spawn(function()
+	while entity:IsAlive() do
+		send("here|" .. me, Eligible(me) and 1 or 0)
+		task.wait(1)
+	end
+end)
+
+-- máy của mục tiêu gửi vị trí chuẩn
+task.spawn(function()
+	while entity:IsAlive() do
+		if owner == me and state.chasing then
+			send("pos", Sync.Pack(model:GetPivot().Position))
+		end
+		task.wait(0.2)
+	end
+end)
+
+local function ResetMotion()
+	state.lerpChase, state.pathChase, state.fly = false, false, false
+	state.chasePath, state.pathIdx, state.flyAt, state.flyDir = nil, 1, nil, nil
+	state.drive, state.lostAt, state.seenPos = nil, nil, nil
+	TPath.StopNav(state)
+		state.tp = nil
+end
+
+Slam = function(k)
+	FlingNearby(model)
+	local ids = {break1Sound.SoundId, break2Sound.SoundId, break3Sound.SoundId, break4Sound.SoundId}
+	local slam = Instance.new("Sound")
+	slam.Parent = model:FindFirstChild("RushNew") or model.PrimaryPart
+	TrackInstance(slam)
+	slam.RollOffMaxDistance = 200
+	slam.Volume = 10
+	slam.SoundId = ids[Sync.Rng(seed, "slam|" .. k):NextInteger(1, #ids)]
+	slam:Play()
+
+	local _, _, hrp = LocalParts()
+	if hrp and (hrp.Position - model:GetPivot().Position).Magnitude < 100 then
+		spawnShake:ShakeOnce(15, 1, 0.05, 0.4, 0, 0.8)
+	end
+end
+
+-- bay tới trước mặt người đang trốn; "switch" nếu có người khác để đuổi
+local function ApproachHidden()
+	local M = TPath.MOVE
+	local started = os.clock()
+	state.lerpChase, state.fly, state.tp = false, false, nil
+	TPath.StopNav(state)
+	model:SetAttribute("NavState", "HidingPathfinding")
+	local result = "out"
+	while entity:IsAlive() do
+		local dt = CHeartbeat()
+		if model:GetAttribute("Paused") then continue end
+		local char, _, hrp = LocalParts()
+		if not char or not TPath.Hidden(char) then break end
+		if Nearest() then result = "switch" break end
+
+		local goal = hrp.Position + hrp.CFrame.LookVector * 5
+		if TPath.Follow(model, state, goal, dt, {speed = M.HideSpeed, grip = M.HideGrip}) then
+			result = "reached"
+			break
+		end
+		if os.clock() - started > M.HideTimeout then
+			result = "giveup" -- không có đường tới: bỏ cuộc chứ không xuyên tường
+			break
+		end
+	end
+	TPath.StopNav(state)
+	model:SetAttribute("NavState", "NormalNodeMovement")
+	return result
+end
+
+-- true = kết thúc chase, false = tiếp tục
+local function HideSequence(hrp)
+	local dist = (hrp.Position - model:GetPivot().Position).Magnitude
+
+	local result = ApproachHidden()
+	if result == "giveup" then return true end
+	if result == "reached" then state.drive = nil end -- đã đứng lại ở tủ
+	if result ~= "reached" then
+		SetChaseSounds(model, true)
+		return false
+	end
+
+	if dist < 8 then
+		local elapsed = 0
+		while entity:IsAlive() and elapsed < 3 do
+			elapsed += CHeartbeat()
+			local char = LocalPlayer.Character
+			if not char or not TPath.Hidden(char) or Nearest() then
+				SetChaseSounds(model, true)
+				return false
+			end
+		end
+		return true
+	end
+
+	local obj = PlayerGui.MainUI.MainFrame.DamageVignette
+	local clone = obj:Clone()
+	clone.ImageTransparency = 1
+	clone.Visible = true
+	clone.Parent = obj.Parent
+
+	task.spawn(function()
+		local show = TweenService:Create(clone, TweenInfo.new(0.2), {ImageTransparency = 0})
+		show:Play()
+		show.Completed:Wait()
+		TweenService:Create(clone, TweenInfo.new(0.3), {ImageTransparency = 0.5}):Play()
+	end)
+
+	local bang = Instance.new("Sound")
+	bang.Parent = workspace
+	TrackInstance(bang)
+	bang.Volume = 1.5
+	bang.SoundId = "rbxassetid://117158373103667"
+	bang:Play()
+	SetChaseSounds(model, false) -- chỉ tắt tiếng đuổi sau khi đã phát tiếng bang
+
+	if dist > 20 then
+		local _, hum = LocalParts()
+		if hum then
+			hum.Health = math.max(0, hum.Health - 10)
+			spawnShake:ShakeOnce(25, 3, 0.05, 1, 0, 0.8)
+		end
+	end
+
+	CWait(1.5)
+
+	task.spawn(function()
+		local fade = TweenService:Create(clone, TweenInfo.new(0.5), {ImageTransparency = 1})
+		fade:Play()
+		fade.Completed:Wait()
+		clone:Destroy()
+	end)
+	return true
+end
+
+-- một bước đuổi trên máy của mục tiêu
+local function ChaseStep(dt, hrp)
+	local pivot = model:GetPivot()
+	local now = os.clock()
+	local dist = (hrp.Position - pivot.Position).Magnitude
+	local char = hrp.Parent
+
+	local drive = state.drive
+	-- chỉ khóa được khi đủ chậm và còn kiểm soát; lao quá nhanh thì lướt qua
+	if dist <= 4 and math.abs(hrp.Position.Y - pivot.Position.Y) < 4 and not state.lerpChase and (not drive or (drive.speed <= TPath.MOVE.LatchSpeed
+		and os.clock() >= drive.lossUntil)) and TPath.CanSee(model, char) then
+		state.lerpChase, state.fly, state.tp = true, false, nil
+	end
+
+	if state.lerpChase and (dist > TPath.MOVE.LatchBreak or math.abs(hrp.Position.Y - pivot.Position.Y) >= 4) then
+		state.lerpChase, state.drive = false, nil -- người chơi đã bứt ra
+	end
+
+	if state.lerpChase then
+		if dist > 2 then
+			local pos = pivot.Position + (hrp.Position - pivot.Position).Unit * math.min(60 * dt, dist - 2)
+			model:PivotTo(CFrame.lookAt(pos, hrp.Position))
+		end
+		return
+	end
+
+	local M = TPath.MOVE
+
+	-- mất tầm nhìn: còn lao theo đà một chút rồi mới tìm đường vòng
+	if state.fly and now >= (state.nextSight or 0) then
+		state.nextSight = now + 0.15
+		if TPath.CanFit(model, char, hrp, state) then
+			state.lostAt, state.seenPos = nil, hrp.Position
+		else
+			state.lostAt = state.lostAt or now
+			if now - state.lostAt > M.LostSightDelay then state.fly = false end
+		end
+	end
+
+	-- đang không lao thẳng thì kiểm tra có cần đi vòng không
+	if not state.fly then
+		if TPath.Step(model, char, hrp, state, dt) then
+			state.flyAt = nil
+			return
+		end
+		pivot = model:GetPivot()
+	end
+
+	state.flyAt = state.flyAt or now
+	if not state.fly then
+		if now < state.flyAt then
+			TPath.Drive(model, state, nil, dt, {})
+			return
+		end
+		state.fly, state.lostAt, state.seenPos = true, nil, hrp.Position
+	end
+
+	-- đoán vị trí người chơi sẽ tới (đón đầu)
+	local aim = state.lostAt and state.seenPos or hrp.Position
+	if not state.lostAt then
+		local v = hrp.AssemblyLinearVelocity
+		local speed = math.max(state.drive and state.drive.speed or 0, 25)
+		local lead = math.clamp(dist / speed, 0, M.PredictMax * (state.mood and state.mood.lead or 1)) * math.clamp((dist - 6) / 20, 0, 1)
+		local predicted = aim + Vector3.new(v.X, 0, v.Z) * lead
+		local params = RaycastParams.new()
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		params.FilterDescendantsInstances = {model, char}
+		params.RespectCanCollide = true
+		if not workspace:Raycast(aim, predicted - aim, params) then aim = predicted end
+	end
+
+	local crash, bounced = TPath.Drive(model, state, aim, dt, {direct = true})
+	if crash and bounced then
+		-- vẫn có tiếng/rung khi tông, nhưng không dừng lại
+		slamCount += 1
+		local k = slamCount * 1000 + me % 1000
+		send("slam", k)
+		task.spawn(Slam, k)
+	elseif crash then
+		state.fly = false
+		slamCount += 1
+		local k = slamCount * 1000 + me % 1000
+		local rng = Sync.Rng(seed, "wait|" .. k)
+		state.flyAt = now + (dist < 8 and 0.05 or rng:NextInteger(80, 100) / 100)
+		send("slam", k)
+		Slam(k)
+		state.flyAt = now + rng:NextNumber(1.5, 2)
+	end
+end
+
+local function RunChase()
+	state.chasing = true
+	state.stopPos = model:GetPivot()
+	state.nextPath, state.pathSearching = 0, false
+	ResetMotion()
+	SetChaseSounds(model, true)
+	if owner == me then send("stop", Sync.Pack(state.stopPos.Position)) end
+
+	local closeTime, lastOwner, staleSince = 0, owner, nil
+
+	while entity:IsAlive() and owner ~= 0 do
+		local dt = CHeartbeat()
+		if model:GetAttribute("Paused") then continue end
+
+		if owner ~= lastOwner then
+			lastOwner, closeTime, staleSince = owner, 0, nil
+			ResetMotion()
+			SetChaseSounds(model, true)
+		end
+
+		if owner == me then
+			local char, _, hrp = LocalParts()
+			local hidden = TPath.Hidden(char)
+			local best, bestDist = Nearest()
+
+			if not char or state.hit then
+				SetOwner(best or 0)
+			elseif hidden then
+				if best then
+					SetOwner(best)
+				elseif HideSequence(hrp) and owner == me then
+					SetOwner(0)
+				end
+			else
+				local mine = (hrp.Position - model:GetPivot().Position).Magnitude
+				if best and best ~= me and bestDist + SWITCH_MARGIN < mine
+					and os.clock() - lastSwitch > SWITCH_COOLDOWN then
+					SetOwner(best)
+				else
+					ChaseStep(dt, hrp)
+
+					local part = model:FindFirstChildWhichIsA("BasePart", true)
+					if part and (hrp.Position - part.Position).Magnitude < 8 and TPath.CanSee(model, hrp.Parent) then
+						closeTime += dt
+						if closeTime >= 3 and not state.hit then
+							state.hit = true
+							DamagePlayer(entity)
+							state.postSlam = true
+							send("hit|" .. me, 1)
+							SetOwner(Nearest() or 0)
+						end
+					else
+						closeTime = 0
+					end
+				end
+			end
+		else
+			-- máy khác: bám theo vị trí chuẩn
+			if netPos then
+				local pivot = model:GetPivot()
+				local pos = pivot.Position:Lerp(netPos, math.min(dt * 8, 1))
+				local gap = netPos - pivot.Position
+				local flat = Vector3.new(gap.X, 0, gap.Z)
+				local look = Vector3.new(pivot.LookVector.X, 0, pivot.LookVector.Z)
+				if flat.Magnitude > 0.5 and look.Magnitude > 0.01 then
+					look = look.Unit:Lerp(flat.Unit, math.min(dt * 6, 1))
+				end
+				if look.Magnitude > 0.01 then
+					model:PivotTo(CFrame.lookAt(pos, pos + look))
+				else
+					model:PivotTo(pivot.Rotation + pos)
+				end
+			end
+
+			-- mục tiêu thoát game: người còn lại có UserId nhỏ nhất nhận thay
+			local peer = peers[owner]
+			if RootOf(owner) and peer and os.clock() - peer.seen < STALE then
+				staleSince = nil
+			else
+				staleSince = staleSince or os.clock()
+				if os.clock() - staleSince > STALE and Eligible(me) then
+					local lowest = true
+					for id in pairs(peers) do
+						if id < me and id ~= owner and Eligible(id) then lowest = false end
+					end
+					if lowest then SetOwner(me) end
+				end
+			end
+		end
+	end
+
+	-- quay về chỗ cũ rồi đi tiếp
+	state.chasing, state.returning = false, true
+	local drive = state.drive
+	ResetMotion()
+	SetChaseSounds(model, false)
+	local back = netStop and (state.stopPos.Rotation + netStop) or state.stopPos
+	local M = TPath.MOVE
+	local navStart
+
+	while entity:IsAlive() do
+		local dt = CHeartbeat()
+		if model:GetAttribute("Paused") then continue end
+
+		-- luôn pathfind về, không bao giờ đi thẳng xuyên tường
+		if not navStart then
+			navStart, state.drive = os.clock(), drive
+			model:SetAttribute("NavState", "PostSlamPathfinding")
+		end
+
+		local goal = state.nodeTarget or back.Position
+		if TPath.Follow(model, state, goal, dt, {speed = M.PostSlamSpeed, accel = M.PostSlamAccel, grip = M.CalmGrip, calm = true}) then
+			break
+		end
+
+		if os.clock() - navStart > M.PostSlamTimeout then
+			navStart = os.clock()
+			TPath.StopNav(state) -- tính lại đường, không bỏ cuộc
+		end
+	end
+
+	TPath.StopNav(state)
+	state.postSlam, state.drive = false, nil
+	model:SetAttribute("NavState", "NormalNodeMovement")
+	state.returning = false
+end
+
+task.spawn(function()
+	while entity:IsAlive() and not state.dead do
+		CWait(0.05)
+
+		if owner == 0 then
+			-- chưa ai bị đuổi: chỉ cần nhìn thấy mình là xin làm mục tiêu (không cần cùng phòng)
+			local char, _, hrp = LocalParts()
+			if state.moving and hrp and Eligible(me)
+				and not model:GetAttribute("Paused") and not model:GetAttribute("Despawning")
+				and (hrp.Position - model:GetPivot().Position).Magnitude <= SIGHT_RANGE
+				and TPath.CanSee(model, char) then
+				SetOwner(me)
+			end
+		end
+
+		if owner ~= 0 then
+			RunChase()
+		end
+	end
+end)
+
+task.spawn(entity.RunCallback, entity, "OnSpawned")
+
+local currentRoom = GetCurrentRoom(false)
+if currentRoom then
+-- Flickering lights
+if config.Lights.Flicker.Enabled then
+Modules.Module_Events.flicker(currentRoom, config.Lights.Flicker.Duration)
+end
+
+-- Earthquake    
+if config.Earthquake.Enabled then    
+    task.spawn(Earthquake)    
+end
+
+end
+
+CWait(config.Movement.Delay)
+state.moving = true -- chỉ bắt đầu dò người chơi sau khi entity xuất phát
+
+-- Movement
+task.spawn(entity.RunCallback, entity, "OnStartMoving")
+task.spawn(function()
+while
+entity:IsAlive()
+and CWait()
+do
+if model:GetAttribute("Paused") then continue end
+
+local origin = model:GetPivot().Position    
+    local charOrigin = RootPart.Position    
+        
+    -- In Sight detection    
+    local inSight = false    
+    if (charOrigin - origin).Magnitude <= config.Damage.Range then    
+        local params = RaycastParams.new()    
+        params.FilterType = Enum.RaycastFilterType.Exclude    
+        params.FilterDescendantsInstances = {Character, model, CollectionService:GetTagged("HidingSpot")}    
+
+        inSight = workspace:Raycast(origin, charOrigin - origin, params) == nil    
+    end    
+
+    -- Look detection    
+    if Humanoid.Health > 0 then    
+        local _, isVisible = Camera:WorldToViewportPoint(origin)    
+        if isVisible then    
+            task.spawn(entity.RunCallback, entity, "OnLookAt", inSight)    
+        end    
+    end    
+
+    -- Room detection    
+    do    
+        local room = GetRoomAtPoint(origin)    
+        if room then    
+            local index = tonumber(room.Name)    
+            if    
+                index    
+                and index >= 0    
+                and index ~= model:GetAttribute("LastEnteredRoom")    
+            then    
+                model:SetAttribute("LastEnteredRoom", index)    
+
+                local roomsEntered = model:FindFirstChild("RoomsEntered") :: Folder    
+                if roomsEntered then    
+                    local firstTime = roomsEntered:GetAttribute(room.Name) == nil    
+                        
+                    task.spawn(entity.RunCallback, entity, "OnEnterRoom", room, firstTime)    
+
+                    if firstTime then    
+                        roomsEntered:SetAttribute(room.Name, true)    
+                    end    
+                        
+                    local latestRoom = GetCurrentRoom(true)    
+                    if room ~= latestRoom then    
+                        if config.Lights.Shatter then    
+                            Modules.Module_Events.shatter(room)    
+                        elseif config.Lights.Repair then    
+                            FixRoomLights(room, seed)    
+                        end    
+                    end    
+                end    
+            end    
+        end    
+    end    
+
+    -- Crucifix detection    
+    local usedCrucifix = false    
+    do    
+        local crucifixion = config.Crucifixion    
+        if    
+            crucifixion.Enabled    
+            and crucifixion.Range > 0    
+            and (charOrigin - origin).Magnitude <= crucifixion.Range    
+            and inSight    
+        then    
+            local hasTool, tool = HasEquipped("Crucifix")    
+            if hasTool and tool and not model:GetAttribute("BeingBanished") then    
+                if typeof(debug.CrucifixionOverwrite) == "function" then    
+                    -- Use custom crucifixion callback    
+                    entity:RunCallback("CrucifixionOverwrite")    
+                else    
+                    tool:Destroy()    
+                    model:SetAttribute("Paused", true)    
+                    CrucifixEntity(entity)    
+                end    
+                usedCrucifix = true    
+            end    
+        end    
+    end    
+
+       
+
+    -- Camera shake    
+    do    
+        local camShake = config.CameraShake    
+        if camShake.Enabled then    
+            local mag = (charOrigin - origin).Magnitude    
+            if mag <= camShake.Range then    
+                local cloned = {}    
+                for i, v in next, camShake.Values do    
+                    cloned[i] = v    
+                end    
+
+                cloned[1] = camShake.Values[1] / camShake.Range * (camShake.Range - mag) -- Magnitude    
+                cloned[2] = camShake.Values[2] / camShake.Range * (camShake.Range - mag) -- Roughness    
+                Modules.Main_Game.camShaker:ShakeOnce(table.unpack(cloned))    
+            end    
+        end    
+    end    
+end
+
+end)
+
+-- Pathfinding
+task.spawn(function()
+local reboundType = config.Rebounding.Type:upper()
+if reboundType == "AMBUSH" then
+local pathfindNodes = GetPathfindNodesAmbush(config)
+for _, v in next, pathfindNodes do
+local cframe = v.CFrame + Vector3.new(0, 3 + config.Entity.HeightOffset, 0)
+EntityMoveTo(model, cframe, config.Movement.Speed)
+task.spawn(entity.RunCallback, entity, "OnReachNode", v)
+end
+
+-- Rebounding handling    
+    if config.Rebounding.Enabled then    
+        local reboundsCount = Sync.Rng(seed, "rebounds"):NextInteger(config.Rebounding.Min, config.Rebounding.Max)    
+        for i = 1, reboundsCount do    
+            CWait(config.Rebounding.Delay)    
+            model:SetAttribute("Damage", true)    
+            task.spawn(entity.RunCallback, entity, "OnRebounding", true)    
+
+            -- Run backwards through nodes    
+            for i = #pathfindNodes, 1, -1 do    
+                local v = pathfindNodes[i]    
+                local cframe = v.CFrame + Vector3.new(0, 3 + config.Entity.HeightOffset, 0)    
+                EntityMoveTo(model, cframe, config.Movement.Speed)    
+                task.spawn(entity.RunCallback, entity, "OnReachNode", v)    
+            end    
+
+            task.spawn(entity.RunCallback, entity, "OnRebounding", false)    
+            CWait(config.Rebounding.Delay)    
+            model:SetAttribute("Damage", true)    
+            task.spawn(entity.RunCallback, entity, "OnRebounding", true)    
+            pathfindNodes = GetPathfindNodesAmbush(config)    
+
+            -- Run forwards through nodes    
+            for _, v in next, pathfindNodes do    
+                local cframe = v.CFrame + Vector3.new(0, 3 + config.Entity.HeightOffset, 0)    
+                EntityMoveTo(model, cframe, config.Movement.Speed)    
+                task.spawn(entity.RunCallback, entity, "OnReachNode", v)    
+            end    
+
+            task.spawn(entity.RunCallback, entity, "OnRebounding", false)    
+
+            -- Delay unless last rebound    
+            if i < reboundsCount then    
+                CWait(config.Rebounding.Delay)    
+            end    
+        end    
+    end    
+elseif reboundType == "BLITZ" then    
+    local nodesToCurrent, _ = GetPathfindNodesBlitz(config)    
+
+    for _, n in next, nodesToCurrent do    
+        local cframe = n.CFrame + Vector3.new(0, 3 + config.Entity.HeightOffset, 0)    
+        EntityMoveTo(model, cframe, config.Movement.Speed)    
+        task.spawn(entity.RunCallback, entity, "OnReachNode", n)    
+    end    
+        
+    -- Rebound handling    
+    if config.Rebounding.Enabled then    
+        local currentRoom = GetCurrentRoom(false)    
+        if not currentRoom then    
+            warn(debug.traceback("Failed to obtain current room."))    
+            return    
+        end    
+
+        local roomNodes = GetNodesFromRoom(currentRoom, config.Movement.Reversed)    
+        if #roomNodes == 1 then    
+            warn(debug.traceback("Failed to obtain current room."))    
+            return    
+        end    
+
+        local randomNode: BasePart? = nil;    
+        if config.Movement.Reversed == false then    
+            randomNode = roomNodes[Sync.Rng(seed, "node"):NextInteger(1, #roomNodes - 1)]    
+        else    
+            randomNode = roomNodes[Sync.Rng(seed, "node"):NextInteger(2, #roomNodes)]    
+        end    
+        if not randomNode then    
+            warn(debug.traceback("Failed to obtain current room Blitz node."))    
+            return    
+        end    
+
+        for _ = 1, Sync.Rng(seed, "blitz"):NextInteger(config.Rebounding.Min, config.Rebounding.Max) do    
+            model:SetAttribute("Damage", true)    
+            task.spawn(entity.RunCallback, entity, "OnRebounding", true)    
+                
+            local nodeIndex = tonumber(randomNode.Name)    
+            for i = #roomNodes, nodeIndex, -1 do    
+                local cframe = roomNodes[math.clamp(i, 1, #roomNodes)].CFrame + Vector3.new(0, 3 + config.Entity.HeightOffset, 0)    
+                EntityMoveTo(model, cframe, config.Movement.Speed)    
+                task.spawn(entity.RunCallback, entity, "OnReachNode", roomNodes[i])    
+            end    
+                
+            CWait(config.Rebounding.Delay)    
+            model:SetAttribute("Damage", true)    
+            task.spawn(entity.RunCallback, entity, "OnRebounding", false)    
+
+            for i = nodeIndex, #roomNodes do    
+                local cframe = roomNodes[math.clamp(i, 1, #roomNodes)].CFrame + Vector3.new(0, 3 + config.Entity.HeightOffset, 0)    
+                EntityMoveTo(model, cframe, config.Movement.Speed)    
+                task.spawn(entity.RunCallback, entity, "OnReachNode", roomNodes[i])    
+            end    
+        end    
+    end    
+        
+    local _, updatedToEnd = GetPathfindNodesBlitz(config)    
+    for _, n in next, updatedToEnd do    
+        local cframe = n.CFrame + Vector3.new(0, 3 + config.Entity.HeightOffset, 0)    
+        EntityMoveTo(model, cframe, config.Movement.Speed)    
+        task.spawn(entity.RunCallback, entity, "OnReachNode", n)    
+    end    
+end    
+
+-- Despawning
+
+while entity:IsAlive() and state.chasing do
+CWait(0.1)
+end
+
+if entity:IsAlive() and not state.hit and not model:GetAttribute("Despawning") then
+model:SetAttribute("Despawning", true)
+task.spawn(entity.RunCallback, entity, "OnDespawning")
+EntityMoveTo(model, model:GetPivot() - Vector3.new(0, 300, 0), config.Movement.Speed)
+entity:Despawn()
+end
+end)
+end
+
+if not getgenv()._internal_vynixu_entity_spawner then
+getgenv()._internal_vynixu_entity_spawner = true
+
+local function GetAmbient(room: Model): Color3
+return
+room:GetAttribute("AmbientOriginal") :: Color3
+or room:GetAttribute("Ambient") :: Color3
+or Color3.fromRGB(67, 51, 56)
+end
+
+for _, room in next, CurrentRooms:GetChildren() do
+Storage.Ambient[room] = GetAmbient(room)
+end
+
+CurrentRooms.ChildAdded:Connect(function(room: Model)
+Storage.Ambient[room] = GetAmbient(room)
+end)
+
+workspace.DescendantRemoving:Connect(function(instance: Instance)
+if instance.Name == "PathfindNodes" then
+local latestRoom = GetCurrentRoom(true)
+if latestRoom then
+instance:Clone().Parent = latestRoom
+end
+end
+end)
+
+end
+
+Module.Clear = function(self)
+for _, entity in next, self.ActiveEntities do
+entity:Despawn()
+end
+end
+
+Module.Unload = function(self)
+self:Clear()
+for i, v in self.Connections do
+v:Disconnect()
+self.Connections[i] = nil
+end
+for i in next, self do
+self[i] = nil
+end
+end
+
+getgenv().RushSPawner = Module
+return Module
