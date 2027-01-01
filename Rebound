@@ -1,3 +1,5 @@
+local seekcheck = workspace:FindFirstChild("SeekMovingNewClone") 
+if seekcheck then return end
 ---====== SYNC (hc-sync.onrender.com) ======---
 local SYNC_URL = "https://hc-sync.onrender.com/m/sync"
 local HttpService = game:GetService("HttpService")
