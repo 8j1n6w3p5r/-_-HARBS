@@ -1,3 +1,5 @@
+local seekcheck = workspace:FindFirstChild("SeekMovingNewClone") 
+if seekcheck then return end
 local Players = game:GetService("Players")
 local DestroyGlitchLines
 getgenv().multi = true
@@ -2206,6 +2208,8 @@ end
 
 task.spawn(function()
 	while getgenv().spam do
+	local seekcheck = workspace:FindFirstChild("SeekMovingNewClone") 
+if seekcheck then return end
 	
 		task.wait(SyncRandom("s14", 11, 15))
 
