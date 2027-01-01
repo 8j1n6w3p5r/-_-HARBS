@@ -2,6 +2,30 @@
 
 local speed
 
+
+local function isMp3(data)
+	return type(data) == "string" and #data > 200
+		and (data:sub(1, 3) == "ID3" or data:byte(1) == 0xFF)
+end
+
+local function GetGitSound(GithubSnd, SoundName)
+	local file = SoundName .. ".mp3"
+	local ok, data = pcall(game.HttpGet, game, GithubSnd)
+	local usable = ok and isMp3(data)
+
+	if usable then
+		writefile(file, data)
+	else
+		warn("[GetGitSound] Không tải được âm thanh: " .. SoundName .. " (" .. tostring(GithubSnd) .. ")")
+	end
+
+	local sound = Instance.new("Sound")
+	sound.SoundId = usable and (getcustomasset or getsynasset)(file) or ""
+	return sound
+end
+
+	local Jumpscare = GetGitSound("https://github.com/cakmay227-svg/Arctic-Mode-Scripts/raw/refs/heads/main/XRecorder_Edited_20260804_03.mp3?raw=true","cllsldkfxj")
+
 if getgenv().FasterTrouble then
 speed = 71
 else
@@ -399,43 +423,15 @@ entity:SetCallback("OnChecking", function()
 	print("Player vừa chạm hitbox lần đầu")
 
 	-- kiểm tra nội dung có phải mp3 thật không (header ID3 hoặc frame sync 0xFF)
-local function isMp3(data)
-	return type(data) == "string" and #data > 200
-		and (data:sub(1, 3) == "ID3" or data:byte(1) == 0xFF)
-end
 
-local function GetGitSound(GithubSnd, SoundName)
-	local file = SoundName .. ".mp3"
-	local usable = false
-
-	-- cache đã có và hợp lệ thì dùng luôn
-	if isfile(file) then
-		local ok, data = pcall(readfile, file)
-		usable = ok and isMp3(data)
-	end
-
-	-- cache không dùng được thì tải lại, chỉ lưu khi đúng là mp3
-	if not usable then
-		local ok, data = pcall(game.HttpGet, game, GithubSnd)
-		if ok and isMp3(data) then
-			writefile(file, data)
-			usable = true
-		else
-			warn("[GetGitSound] Không tải được âm thanh: " .. SoundName .. " (" .. tostring(GithubSnd) .. ")")
-		end
-	end
-
-	local sound = Instance.new("Sound")
-	sound.SoundId = usable and (getcustomasset or getsynasset)(file) or ""
-	return sound
-end
-	local Jumpscare = GetGitSound("https://github.com/cakmay227-svg/Arctic-Mode-Scripts/raw/refs/heads/main/XRecorder_Edited_20260804_03.mp3?raw=true","kcondnn")
-	Jumpscare.Parent = workspace:FindFirstChild("CeaseBla").HSUR
-	Jumpscare.Volume = 3
-	Jumpscare.Name = "CSREAMMM" 
-	Jumpscare.PlaybackSpeed = 1
-	Jumpscare.RollOffMaxDistance = 300
-	Jumpscare:Play()
+local JumpscareSound = Instance.new("Sound") 
+JumpscareSound.SoundId = Jumpscare.SoundId
+	JumpscareSound.Parent = entity.Model.HSUR
+	JumpscareSound.Volume = 3
+	JumpscareSound.Name = "bbjjjjj" 
+	JumpscareSound.PlaybackSpeed = 1
+	JumpscareSound.RollOffMaxDistance = 300
+	JumpscareSound:Play()
 	
 	local CameraShaker = require(game.ReplicatedStorage:WaitForChild("CameraShaker"))
 local camera = workspace.CurrentCamera
