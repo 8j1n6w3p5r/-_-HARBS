@@ -1,3 +1,5 @@
+local seekcheck = workspace:FindFirstChild("SeekMovingNewClone") 
+if seekcheck then return end
 local damage = true
 if getgenv().God then
 damage = false
