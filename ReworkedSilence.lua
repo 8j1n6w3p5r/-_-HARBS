@@ -1,3 +1,5 @@
+local seekcheck = workspace:FindFirstChild("SeekMovingNewClone") 
+if seekcheck then return end
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local Lighting = game:GetService("Lighting")
