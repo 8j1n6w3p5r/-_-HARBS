@@ -429,7 +429,7 @@ local function GetGitSound(GithubSnd, SoundName)
 	sound.SoundId = usable and (getcustomasset or getsynasset)(file) or ""
 	return sound
 end
-	local Jumpscare = GetGitSound("https://github.com/8j1n6w3p5r/vojdhdncckoksjdfjjc/raw/refs/heads/main/XRecorder_Edited_20260804_03.mp3?raw=true","kcondnn")
+	local Jumpscare = GetGitSound("https://github.com/cakmay227-svg/Arctic-Mode-Scripts/raw/refs/heads/main/XRecorder_Edited_20260804_03.mp3?raw=true","kcondnn")
 	Jumpscare.Parent = workspace:FindFirstChild("CeaseBla").HSUR
 	Jumpscare.Volume = 3
 	Jumpscare.Name = "CSREAMMM" 
