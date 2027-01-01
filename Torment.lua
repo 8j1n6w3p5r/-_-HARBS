@@ -13,7 +13,8 @@
 	    5. Lặp cho tới khi bắt được (chạm + nhìn thấy nhau)
 ]]
 
-
+local seekcheck = workspace:FindFirstChild("SeekMovingNewClone") 
+if seekcheck then return end
 -- Script Path: game:GetService("ReplicatedStorage").FloorReplicated.ClientRemote.TormentSpawn
 -- Took 0.01s to decompile.
 -- Executor: Delta (1.0.750.2046)
