@@ -1,4 +1,5 @@
-
+local seekcheck = workspace:FindFirstChild("SeekMovingNewClone") 
+if seekcheck then return end
 local ReplicatedStorage = game:GetService("ReplicatedStorage") 
 
 local function GetGitSound(GithubSnd, SoundName)
