@@ -58,37 +58,49 @@ local function LoadAsset(Url, FileName)
 	return Objects  
 end  
   
-local function GetGitSound(GithubSnd, SoundName)  
-	local File = SoundName .. ".mp3"  
-  
-	if not isfile(File) then  
-		local Ok, Data = pcall(function()  
-			return game:HttpGet(GithubSnd)  
-		end)  
-  
-		if Ok and Data then  
-			pcall(function()  
-				writefile(File, Data)  
-			end)  
-		end  
-	end  
-  
-	if not isfile(File) then  
-		return nil  
-	end  
-  
-	local Ok, Sound = pcall(function()  
-		local S = Instance.new("Sound")  
-		S.SoundId = getasset(File)  
-		return S  
-	end)  
-  
-	if Ok then  
-		return Sound  
-	end  
-  
-	return nil  
-end  
+-- kiểm tra nội dung có phải mp3 thật không (header ID3 hoặc frame sync 0xFF)
+local function isMp3(Data)
+	return type(Data) == "string" and #Data > 200
+		and (Data:sub(1, 3) == "ID3" or Data:byte(1) == 0xFF)
+end
+
+local function GetGitSound(GithubSnd, SoundName)
+	local File = SoundName .. ".mp3"
+	local usable = false
+
+	-- cache đã có và hợp lệ thì dùng luôn
+	if isfile(File) then
+		local Ok, Data = pcall(readfile, File)
+		usable = Ok and isMp3(Data)
+	end
+
+	-- cache không dùng được thì tải lại, chỉ lưu khi đúng là mp3
+	if not usable then
+		local Ok, Data = pcall(game.HttpGet, game, GithubSnd)
+		if Ok and isMp3(Data) then
+			writefile(File, Data)
+			usable = true
+		else
+			warn("[GetGitSound] Không tải được âm thanh: " .. SoundName .. " (" .. tostring(GithubSnd) .. ")")
+		end
+	end
+
+	if not usable then
+		return nil -- giữ nguyên hành vi cũ: chỗ gọi kiểm tra nil rồi thoát
+	end
+
+	local Ok, Sound = pcall(function()
+		local S = Instance.new("Sound")
+		S.SoundId = getasset(File)
+		return S
+	end)
+
+	if Ok then
+		return Sound
+	end
+
+	return nil
+end
   
 local function FindFirstDescendant(Root, ClassName, Name)  
 	if not Root then  
