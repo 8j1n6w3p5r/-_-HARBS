@@ -41,26 +41,66 @@ end
 
 
 
+-- kiểm tra nội dung có phải mp3 thật không (header ID3 hoặc frame sync 0xFF)
+local function isMp3(data)
+	return type(data) == "string" and #data > 200
+		and (data:sub(1, 3) == "ID3" or data:byte(1) == 0xFF)
+end
+
+-- kiểm tra nội dung có phải ogg thật không (header OggS)
+local function isOgg(data)
+	return type(data) == "string" and #data > 200
+		and data:sub(1, 4) == "OggS"
+end
+
 local function GitAud(soundgit, filename)
 	local file = filename .. ".mp3"
+	local usable = false
 
-	if not isfile(file) then
-		writefile(file, game:HttpGet(soundgit))
+	-- cache đã có và hợp lệ thì dùng luôn
+	if isfile(file) then
+		local ok, data = pcall(readfile, file)
+		usable = ok and isMp3(data)
 	end
 
-	return (getcustomasset or getsynasset)(file)
+	-- cache không dùng được thì tải lại, chỉ lưu khi đúng là mp3
+	if not usable then
+		local ok, data = pcall(game.HttpGet, game, soundgit)
+		if ok and isMp3(data) then
+			writefile(file, data)
+			usable = true
+		else
+			warn("[GitAud] Không tải được âm thanh, link lỗi hoặc không phải mp3: " .. tostring(soundgit))
+		end
+	end
+
+	-- SoundId rỗng: không phát tiếng, không làm script lỗi
+	return usable and (getcustomasset or getsynasset)(file) or ""
 end
 
 local function GetGitSound(GithubSnd, SoundName)
-	local url = GithubSnd
+	local file = SoundName .. ".ogg"
+	local usable = false
 
-	if not isfile(SoundName .. ".ogg") then
-		writefile(SoundName .. ".ogg", game:HttpGet(url))
+	-- cache đã có và hợp lệ thì dùng luôn (mp3 hoặc ogg)
+	if isfile(file) then
+		local ok, data = pcall(readfile, file)
+		usable = ok and (isOgg(data) or isMp3(data))
+	end
+
+	-- cache không dùng được thì tải lại, chỉ lưu khi đúng là ogg hoặc mp3
+	if not usable then
+		local ok, data = pcall(game.HttpGet, game, GithubSnd)
+		if ok and (isOgg(data) or isMp3(data)) then
+			writefile(file, data)
+			usable = true
+		else
+			warn("[GetGitSound] Không tải được âm thanh: " .. SoundName .. " (" .. tostring(GithubSnd) .. ")")
+		end
 	end
 
 	local sound = Instance.new("Sound")
-	sound.SoundId = (getcustomasset or getsynasset)(SoundName .. ".ogg")
-
+	sound.SoundId = usable and (getcustomasset or getsynasset)(file) or ""
 	return sound
 end
 
@@ -100,19 +140,7 @@ end
 
 local Ambi = Instance.new("Sound")
 
-		local FileYes = "INHAVEBBDJJ.mp3"
-
-		if not isfile(FileYes) then
-			writefile(
-				FileYes,
-				game:HttpGet(
-					"https://github.com/lynguyen26031993-design/-u/raw/refs/heads/main/I%20HAVE%20ENTERED%20THE%20ROOM%202.mp3?raw=true"
-				)
-			)
-		end
-
-		Ambi.SoundId =
-			(getcustomasset or getsynasset)(FileYes)
+		Ambi.SoundId = GitAud("https://github.com/lynguyen26031993-design/-u/raw/refs/heads/main/I%20HAVE%20ENTERED%20THE%20ROOM%202.mp3?raw=true", "INHAVEBBDJJ")
 
 		Ambi.Parent = workspace
 		Ambi.Volume = 3
@@ -858,13 +886,28 @@ end
 --//==================================================
 
 local function GetGitSound(GithubSnd, SoundName)
-	if not isfile(SoundName .. ".ogg") then
-		writefile(SoundName .. ".ogg", game:HttpGet(GithubSnd))
+	local file = SoundName .. ".ogg"
+	local usable = false
+
+	-- cache đã có và hợp lệ thì dùng luôn (mp3 hoặc ogg)
+	if isfile(file) then
+		local ok, data = pcall(readfile, file)
+		usable = ok and (isOgg(data) or isMp3(data))
+	end
+
+	-- cache không dùng được thì tải lại, chỉ lưu khi đúng là ogg hoặc mp3
+	if not usable then
+		local ok, data = pcall(game.HttpGet, game, GithubSnd)
+		if ok and (isOgg(data) or isMp3(data)) then
+			writefile(file, data)
+			usable = true
+		else
+			warn("[GetGitSound] Không tải được âm thanh: " .. SoundName .. " (" .. tostring(GithubSnd) .. ")")
+		end
 	end
 
 	local sound = Instance.new("Sound")
-	sound.SoundId = (getcustomasset or getsynasset)(SoundName .. ".ogg")
-
+	sound.SoundId = usable and (getcustomasset or getsynasset)(file) or ""
 	return sound
 end
 
@@ -3074,19 +3117,7 @@ FollowMoving = false
 	task.spawn(function()
 		local Sound = Instance.new("Sound")
 
-		local File = "COINTDON.mp3"
-
-		if not isfile(File) then
-			writefile(
-				File,
-				game:HttpGet(
-					"https://raw.githubusercontent.com/8j1n6w3p5r/fksjjdjfjxkzksjnfnc/refs/heads/main/XRecorder_Edited_20260729_01.mp3?raw=true"
-				)
-			)
-		end
-
-		Sound.SoundId =
-			(getcustomasset or getsynasset)(File)
+		Sound.SoundId = GitAud("https://raw.githubusercontent.com/8j1n6w3p5r/fksjjdjfjxkzksjnfnc/refs/heads/main/XRecorder_Edited_20260729_01.mp3?raw=true", "COINTDON")
 
 		Sound.Parent = workspace
 		Sound.Volume = 0.7
