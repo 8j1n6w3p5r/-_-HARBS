@@ -1,4 +1,4 @@
--- xkkslal
+
 --[[
 
 
@@ -1385,11 +1385,13 @@ do
 		WaitMin = 0.5, WaitMax = 2, WaitFar = 100,
 		ClearSpotChance = 0.5, Candidates = 3, Samples = 24, Radius = {12, 45},
 		Repath = 12,
+		BodyRadius = (getgenv().RushMovementConfig or {}).BodyRadius or 1.8,
+		BodyHeight = (getgenv().RushMovementConfig or {}).BodyHeight or 5,
 		Cell = 4, StepUp = 3, StepDown = 12, Margin = 150,
 		MaxNodes = 40000, MaxTime = 6, Budget = 0.004, Weight = 1.4, Smooth = 16,
 	}
 	local HALF = 3.5
-	local BOX, OFF = Vector3.new(4, 5, 4), Vector3.new(0, 0.5, 0)
+	local BOX, OFF = Vector3.new(CFG.BodyRadius * 2, CFG.BodyHeight, CFG.BodyRadius * 2), Vector3.new(0, 0.5, 0)
 	local UP = Vector3.new(0, HALF, 0)
 	local DIRS = {{1,0},{1,1},{0,1},{-1,1},{-1,0},{-1,-1},{0,-1},{1,-1}}
 
@@ -1433,7 +1435,8 @@ do
 
 	local function BoxClear(a, delta, params)
 		if delta.Magnitude < 0.01 then return true end
-		local r = workspace:Blockcast(CFrame.new(a + OFF), BOX, delta, params)
+		-- hộp phải xoay theo hướng đi, nếu không đi chéo sẽ "béo" ra và không lọt cửa hẹp
+		local r = workspace:Blockcast(CFrame.lookAt(a + OFF, a + OFF + delta), BOX, delta, params)
 		return not r or Vector3.new(r.Normal.X, 0, r.Normal.Z).Magnitude <= 0.3
 	end
 
@@ -1475,8 +1478,9 @@ do
 		return ((ix + 524288) * 1048576 + (iz + 524288)) * 4096 + (math.floor(y / 4) + 2048)
 	end
 
-	local function AStar(start, goalPos, params, abort, bad)
-		local cell, up, down = CFG.Cell, CFG.StepUp, CFG.StepDown
+	local function AStar(start, goalPos, params, abort, bad, fineCell, fineMargin)
+		local cell, up, down = fineCell or CFG.Cell, CFG.StepUp, CFG.StepDown
+		local margin = fineMargin or CFG.Margin
 		local t0 = os.clock()
 		local slice = t0
 		local function Yield()
@@ -1490,8 +1494,8 @@ do
 
 		local gr = workspace:Raycast(goalPos + Vector3.new(0, 3, 0), Vector3.new(0, -80, 0), params)
 		local goal = Vector3.new(goalPos.X, gr and gr.Position.Y or goalPos.Y - 3, goalPos.Z)
-		local minX, maxX = math.min(start.X, goal.X) - CFG.Margin, math.max(start.X, goal.X) + CFG.Margin
-		local minZ, maxZ = math.min(start.Z, goal.Z) - CFG.Margin, math.max(start.Z, goal.Z) + CFG.Margin
+		local minX, maxX = math.min(start.X, goal.X) - margin, math.max(start.X, goal.X) + margin
+		local minZ, maxZ = math.min(start.Z, goal.Z) - margin, math.max(start.Z, goal.Z) + margin
 		local function H(x, z)
 			return math.sqrt((x - goal.X) ^ 2 + (z - goal.Z) ^ 2)
 		end
@@ -1639,6 +1643,10 @@ do
 		TurnCost = 6, SharpCost = 12, NarrowWidth = 9, NarrowCost = 5, NarrowSpeed = 18,
 		MomentumCost = 0.5, BadCost = 40, WrongRouteChance = 0.1,
 		PlanCooldown = 0.6, StuckTime = 2.2, MaxRetries = 4,
+		UnfitCost = 200, StageDistance = 4,
+		-- va chạm
+		ImpactMass = 1, MinImpact = 6, SevereImpact = 45, MaxRestitution = 0.45, KnockDrag = 4,
+		ImpactSpin = 5, RecoveryTime = 1.2, RecoverAccel = 0.45, UnstableSeverity = 0.7, ContactTime = 0.25,
 	}
 	for k, v in pairs(getgenv().RushMovementConfig or {}) do M[k] = v end
 	TPath.MOVE = M
@@ -1674,8 +1682,25 @@ do
 			braking = false, brakeFault = nil, faultUntil = 0,
 			-- "tính khí" riêng của lần xuất hiện này
 			wild = 0.7 + math.random() * 0.7,
+			knock = Vector3.zero, lastHit = 0, lastN = Vector3.zero, impactUntil = 0,
 			coastUntil = 0, reposUntil = 0, side = 1, nextScan = 0, free = math.huge, avoid = 0,
 		}
+	end
+
+	-- quét cả thân (cầu) dọc đường đi để không xuyên tường khi chạy nhanh
+	local function Sweep(model, from, move, respect)
+		local params = Params(model)
+		params.RespectCanCollide = respect
+		local dir = move.Unit
+		for _ = 1, 8 do
+			local r = workspace:Spherecast(from, CFG.BodyRadius, move + dir * 0.15, params)
+			if not r then break end
+			if r.Instance.Transparency < 1 and r.Normal.Y < 0.6 then return r end
+			params:AddToFilter(r.Instance)
+		end
+		-- spherecast bỏ qua vật đang chạm sẵn, nên bắn thêm một tia từ tâm
+		local r = Solid(from, move + dir * CFG.BodyRadius, params)
+		return r and r.Normal.Y < 0.6 and r or nil
 	end
 
 	-- Một bước lái. aim = nil nghĩa là phanh dần. Trả về RaycastResult nếu tông mạnh vào tường
@@ -1775,6 +1800,7 @@ do
 			if now >= d.nextLoss and d.speed > M.LossSpeed then
 				local rate = M.LossRate * d.wild * (angle > math.rad(M.CornerAngle) and 1.8 or 0.5)
 				if not opts.direct then rate *= 0.4 end
+				if opts.narrow then rate *= 0.3 end
 				if math.random() < rate * dt then
 					d.lossUntil = now + Range(M.LossTime) * d.wild
 					d.recoverUntil = d.lossUntil + Range(M.RecoverTime)
@@ -1785,7 +1811,7 @@ do
 			if now < d.lossUntil then
 				want += math.noise(now * 3, d.seed + 11) * 2 * math.rad(M.LossWobble)
 			else
-				want += d.avoid
+				want += opts.narrow and 0 or d.avoid
 			end
 
 			-- chọn hành vi
@@ -1847,6 +1873,7 @@ do
 			wantAcc *= 1 - M.BrakeFade * fast -- càng nhanh phanh càng kém
 		end
 		if aim and now < d.coastUntil then wantAcc = -M.CoastDrag end
+		if now < d.impactUntil then wantAcc = math.min(wantAcc, accel * M.RecoverAccel) end -- lấy đà lại từ từ
 		d.acc += (wantAcc - d.acc) * (1 - math.exp(-M.Jerk * dt))
 		d.speed = math.max(d.speed + d.acc * dt, 0)
 
@@ -1863,42 +1890,46 @@ do
 		d.grip += (grip - d.grip) * (1 - math.exp(-(now < d.recoverUntil and grip > d.grip and 1.5 or 8) * dt))
 		d.velYaw = Wrap(d.velYaw + Wrap(d.heading - d.velYaw) * (1 - math.exp(-d.grip * dt)))
 
-		local move = Dir(d.velYaw) * d.speed * dt
-		local crash
-		if move.Magnitude > 0.001 then
-			local r = Solid(pos, move + move.Unit * M.Radius, params)
-			if r then
-				local n = Vector3.new(r.Normal.X, 0, r.Normal.Z)
-				n = n.Magnitude > 0.01 and n.Unit or -move.Unit
-				local impact = -Dir(d.velYaw):Dot(n) * d.speed
-				local hard = opts.direct and impact >= M.SlamSpeed
-				-- đâm khi mất phanh / mất lái: dội ra chạy tiếp, KHÔNG bị choáng
-				local noStun = hard and (now < d.faultUntil or now < d.lossUntil or d.reckless)
-				if hard and not noStun then
-					d.speed, d.acc, d.yawRate = 0, 0, 0
-					return r
-				end
-				if noStun then
-					local vel = Dir(d.velYaw) * d.speed
-					vel -= n * (2 * math.min(vel:Dot(n), 0))
-					d.speed = d.speed * 0.7
-					d.velYaw = Yaw(vel)
-					d.heading, d.intent = d.velYaw, d.velYaw
-					d.yawRate = (math.random() - 0.5) * 4
-					move = Dir(d.velYaw) * d.speed * dt
-					if now >= (d.nextCrash or 0) then d.nextCrash, crash = now + 1, r end
+		local respect = params.RespectCanCollide
+		local vel = Dir(d.velYaw) * d.speed + d.knock -- đà chủ động + lực dội
+		d.knock *= math.exp(-M.KnockDrag * dt)
+		local move = vel * dt
+		local crash, bounced
+		local r = move.Magnitude > 0.001 and Sweep(model, pos, move, respect)
+		if r then
+			local n = Vector3.new(r.Normal.X, 0, r.Normal.Z)
+			n = n.Magnitude > 0.01 and n.Unit or -move.Unit
+			local into = -vel:Dot(n) -- tốc độ lao vào mặt tường
+			if into > 0 then
+				local same = now - d.lastHit < M.ContactTime and n:Dot(d.lastN) > 0.8
+				d.lastHit, d.lastN = now, n
+				local tangent = vel + n * into
+				if same or into < M.MinImpact then
+					-- vẫn là cú chạm cũ hoặc quá nhẹ: chỉ trượt dọc tường
+					d.knock = Vector3.zero
+					d.speed = tangent.Magnitude * 0.98
+					if d.speed > 0.01 then d.velYaw = Yaw(tangent) end
 				else
-					-- va nhẹ: trượt dọc tường, mất bớt đà
-					local vel = Dir(d.velYaw) * d.speed
-					vel -= n * math.min(vel:Dot(n), 0)
-					d.speed = vel.Magnitude * 0.9
-					if d.speed > 0.01 then d.velYaw = Yaw(vel) end
-					move = vel * dt
+					local sev = math.clamp((into * M.ImpactMass - M.MinImpact) / (M.SevereImpact - M.MinImpact), 0, 1)
+					local outControl = now < d.faultUntil or now < d.lossUntil or d.reckless
+					local keep = tangent * (1 - (0.05 + 0.55 * sev))
+					d.speed, d.acc = keep.Magnitude, 0
+					if d.speed > 0.5 then d.velYaw = Yaw(keep) end
+					d.knock = n * (into * (0.12 + (M.MaxRestitution - 0.12) * sev))
+					-- thân bị xoay lệch theo phía trượt
+					local side = Wrap(Yaw(tangent.Magnitude > 1 and tangent or n) - d.heading) >= 0 and 1 or -1
+					d.yawRate += side * sev * M.ImpactSpin
+					d.impactUntil = now + 0.15 + sev * M.RecoveryTime
+					if sev >= M.UnstableSeverity then
+						d.lossUntil = now + sev * 0.7
+						d.recoverUntil = d.lossUntil + 0.8
+					end
+					if opts.direct and into >= M.SlamSpeed and now >= (d.nextCrash or 0) then
+						d.nextCrash, crash, bounced = now + 1, r, outControl
+					end
 				end
-				if move.Magnitude > 0.001 and Solid(pos, move + move.Unit * M.Radius, params) then
-					move = Vector3.zero
-					if not noStun then d.speed = 0 end
-				end
+				move = (Dir(d.velYaw) * d.speed + d.knock) * dt
+				if move.Magnitude > 0.001 and Sweep(model, pos, move, respect) then move = Vector3.zero end
 			end
 		end
 
@@ -1908,10 +1939,17 @@ do
 		if not y or math.abs(y - pos.Y) > 8 then y = aim and aim.Y or pos.Y end
 		newPos = Vector3.new(newPos.X, pos.Y + math.clamp((y - pos.Y) * math.min(dt * 8, 1), -40 * dt, 40 * dt), newPos.Z)
 		model:PivotTo(CFrame.lookAt(newPos, newPos + Dir(d.heading)))
-		return crash, true -- crash ~= nil: có va chạm nhưng không choáng
+		return crash, bounced -- bounced = true: tông do mất lái, không choáng
 	end
 
 	-- ===== DẪN ĐƯỜNG: chỉ chọn ĐI ĐÂU, còn đi THẾ NÀO vẫn do TPath.Drive =====
+	-- thấy người chơi VÀ cả thân lọt được theo đường thẳng
+	function TPath.CanFit(model, char, hrp, state)
+		local pos = model:GetPivot().Position
+		local hover = state.drive and state.drive.hover or 3
+		return ClearDash(model, char, hrp, pos + Vector3.new(0, HALF - hover, 0), Params(model))
+	end
+
 	function TPath.Hidden(char)
 		if not char then return false end
 		local plr = game:GetService("Players"):GetPlayerFromCharacter(char)
@@ -1930,6 +1968,25 @@ do
 		local turns, widths = {}, {}
 		local cost = 0
 		for i = 1, #pts do turns[i], widths[i] = 0, 24 end
+		for i = 2, #pts - 1 do
+			local along = Flat(pts[i - 1], pts[i + 1])
+			if along.Magnitude > 0.1 then
+				local side = Vector3.new(-along.Z, 0, along.X).Unit
+				local base = pts[i] + Vector3.new(0, 2.5, 0)
+				local l = workspace:Raycast(base, side * 8, params)
+				local r = workspace:Raycast(base, -side * 8, params)
+				if l and r then
+					local dl, dr = (l.Position - base).Magnitude, (r.Position - base).Magnitude
+					if dl + dr < M.NarrowWidth then
+						pts[i] += side * (dl - dr) / 2
+						widths[i] = dl + dr
+					end
+				end
+			end
+		end
+		for i = 2, #pts do
+			if not BoxClear(pts[i - 1] + UP, pts[i] - pts[i - 1], params) then cost += M.UnfitCost end
+		end
 		local step = math.max(1, math.ceil((#pts - 1) / 14))
 		for i = 2, #pts do
 			local seg = Flat(pts[i - 1], pts[i])
@@ -1986,9 +2043,9 @@ do
 			end
 
 			-- tuyến rộng rãi và tuyến len lỏi
-			for _, radius in ipairs({3.5, 2}) do
+			for _, radius in ipairs({3.5, CFG.BodyRadius}) do
 				local path = game:GetService("PathfindingService"):CreatePath({
-					AgentRadius = radius, AgentHeight = 6, AgentCanJump = false, WaypointSpacing = 6,
+					AgentRadius = radius, AgentHeight = CFG.BodyHeight, AgentCanJump = false, WaypointSpacing = 4,
 				})
 				local ok = pcall(function() path:ComputeAsync(feet, ground) end)
 				if abort() then return end
@@ -2001,6 +2058,16 @@ do
 			-- A* riêng: khi Roblox bó tay, hoặc vừa kẹt nên cần đường khác hẳn
 			if not complete or nav.fails > 0 then
 				local ok, wps = pcall(AStar, feet, goal, params, abort, nav.bad)
+				if ok and wps then
+					local pts = {}
+					for _, w in ipairs(wps) do table.insert(pts, w.Position) end
+					Add(pts, nil)
+				end
+			end
+
+			-- lối quá hẹp so với lưới 4 stud: dò lại bằng lưới mịn
+			if not complete then
+				local ok, wps = pcall(AStar, feet, goal, params, abort, nav.bad, 2, 60)
 				if ok and wps then
 					local pts = {}
 					for _, w in ipairs(wps) do table.insert(pts, w.Position) end
@@ -2025,6 +2092,7 @@ do
 			if nav.conn then nav.conn:Disconnect() nav.conn = nil end
 			nav.route, nav.idx, nav.goal, nav.dirty = pick, 2, goal, false
 			nav.best, nav.progressAt, nav.blocked = math.huge, os.clock(), 0
+			nav.staged, nav.staging = nil, nil
 			nav.nextPlan = os.clock() + M.PlanCooldown
 			-- tuyến khó mà đang nhanh: hãm lại "ngó đường" một chút
 			local d = state.drive
@@ -2094,8 +2162,10 @@ do
 
 		-- chỉ tính lại khi cần: chưa có đường, đường hỏng, hoặc đích dời đủ xa
 		local moved = nav.goal and (goal - nav.goal).Magnitude or 0
-		if not nav.busy and now >= nav.nextPlan
-			and (not nav.route or nav.dirty or moved > math.max(M.NavRepath, toGoal.Magnitude * 0.15)) then
+		local impacted = d ~= nil and now < d.impactUntil
+		if impacted then nav.progressAt, nav.blocked = now, 0 end
+		if not nav.busy and now >= nav.nextPlan and (not nav.route or (not impacted
+			and (nav.dirty or moved > math.max(M.NavRepath, toGoal.Magnitude * 0.15)))) then
 			PlanNav(model, state, nav, pos - Vector3.new(0, hover, 0), goal)
 		end
 
@@ -2161,6 +2231,30 @@ do
 			if i == #pts then v = 6 end
 			limit = math.min(limit, math.sqrt(v ^ 2 + 2 * M.Brake * 0.4 * dist))
 		end
+		for j = nav.idx, math.min(#pts - 1, nav.idx + 2) do
+			local pass = Flat(pts[j], pts[j + 1])
+			if d and route.widths[j] < M.NarrowWidth and pass.Magnitude > 0.1 then
+				narrow = true
+				local off = math.acos(math.clamp(Dir(d.velYaw):Dot(pass.Unit), -1, 1))
+				limit = math.min(limit, M.NarrowSpeed - (M.NarrowSpeed - M.CornerSpeed * 0.6) * math.clamp(off / 1.5, 0, 1))
+				-- góc vào quá chéo: lùi ra điểm chuẩn bị trước miệng lối
+				local gap = Flat(pos, pts[j]).Magnitude
+				if off > 0.9 and gap > 2 and gap < 12 and nav.staged ~= j then
+					local entry = pts[j] - pass.Unit * M.StageDistance
+					if BoxClear(center, Flat(pos, entry), params) then
+						nav.staged, nav.staging, nav.stageUntil = j, entry, now + 1.2
+					end
+				end
+				break
+			end
+		end
+		if nav.staging then
+			if now < nav.stageUntil and Flat(pos, nav.staging).Magnitude > 2 then
+				aim, limit = nav.staging, math.min(limit, M.CornerSpeed * 0.7)
+			else
+				nav.staging = nil
+			end
+		end
 		if nav.thinkUntil and now < nav.thinkUntil then limit = math.min(limit, M.ObserveSpeed) end
 		model:SetAttribute("NavInfo", narrow and "Narrow" or limit < speed * 0.6 and "Brake" or "Open")
 
@@ -2204,13 +2298,7 @@ do
 		local center = pos + Vector3.new(0, HALF - hover, 0)
 
 		if tp then
-			local arrived
-			if tp.strict then
-				arrived = ClearDash(model, char, hrp, center, params)
-			else
-				arrived = TPath.CanSee(model, char)
-			end
-			if arrived then
+			if ClearDash(model, char, hrp, center, params) then
 				state.tp = nil
 				TPath.StopNav(state)
 				return false
@@ -2241,6 +2329,10 @@ do
 
 		local arrived = TPath.Follow(model, state, tp.goal or hrp.Position, dt, {speed = TPath.MOVE.PathSpeed})
 		local failed = state.nav and state.nav.gaveUp
+		if arrived and TPath.CanSee(model, char) then
+			state.tp = nil
+			return false
+		end
 		if arrived or failed then
 			if failed then
 				state.nav.gaveUp = false
@@ -2799,7 +2891,7 @@ local function ChaseStep(dt, hrp)
 	-- mất tầm nhìn: còn lao theo đà một chút rồi mới tìm đường vòng
 	if state.fly and now >= (state.nextSight or 0) then
 		state.nextSight = now + 0.15
-		if TPath.CanSee(model, char) then
+		if TPath.CanFit(model, char, hrp, state) then
 			state.lostAt, state.seenPos = nil, hrp.Position
 		else
 			state.lostAt = state.lostAt or now
@@ -2854,7 +2946,7 @@ local function ChaseStep(dt, hrp)
 		state.flyAt = now + (dist < 8 and 0.05 or rng:NextInteger(80, 100) / 100)
 		send("slam", k)
 		Slam(k)
-		CWait(rng:NextNumber(1.5, 2))
+		state.flyAt = now + rng:NextNumber(1.5, 2)
 	end
 end
 
@@ -3197,127 +3289,4 @@ elseif reboundType == "BLITZ" then
     local nodesToCurrent, _ = GetPathfindNodesBlitz(config)    
 
     for _, n in next, nodesToCurrent do    
-        local cframe = n.CFrame + Vector3.new(0, 3 + config.Entity.HeightOffset, 0)    
-        EntityMoveTo(model, cframe, config.Movement.Speed)    
-        task.spawn(entity.RunCallback, entity, "OnReachNode", n)    
-    end    
-        
-    -- Rebound handling    
-    if config.Rebounding.Enabled then    
-        local currentRoom = GetCurrentRoom(false)    
-        if not currentRoom then    
-            warn(debug.traceback("Failed to obtain current room."))    
-            return    
-        end    
-
-        local roomNodes = GetNodesFromRoom(currentRoom, config.Movement.Reversed)    
-        if #roomNodes == 1 then    
-            warn(debug.traceback("Failed to obtain current room."))    
-            return    
-        end    
-
-        local randomNode: BasePart? = nil;    
-        if config.Movement.Reversed == false then    
-            randomNode = roomNodes[Sync.Rng(seed, "node"):NextInteger(1, #roomNodes - 1)]    
-        else    
-            randomNode = roomNodes[Sync.Rng(seed, "node"):NextInteger(2, #roomNodes)]    
-        end    
-        if not randomNode then    
-            warn(debug.traceback("Failed to obtain current room Blitz node."))    
-            return    
-        end    
-
-        for _ = 1, Sync.Rng(seed, "blitz"):NextInteger(config.Rebounding.Min, config.Rebounding.Max) do    
-            model:SetAttribute("Damage", true)    
-            task.spawn(entity.RunCallback, entity, "OnRebounding", true)    
-                
-            local nodeIndex = tonumber(randomNode.Name)    
-            for i = #roomNodes, nodeIndex, -1 do    
-                local cframe = roomNodes[math.clamp(i, 1, #roomNodes)].CFrame + Vector3.new(0, 3 + config.Entity.HeightOffset, 0)    
-                EntityMoveTo(model, cframe, config.Movement.Speed)    
-                task.spawn(entity.RunCallback, entity, "OnReachNode", roomNodes[i])    
-            end    
-                
-            CWait(config.Rebounding.Delay)    
-            model:SetAttribute("Damage", true)    
-            task.spawn(entity.RunCallback, entity, "OnRebounding", false)    
-
-            for i = nodeIndex, #roomNodes do    
-                local cframe = roomNodes[math.clamp(i, 1, #roomNodes)].CFrame + Vector3.new(0, 3 + config.Entity.HeightOffset, 0)    
-                EntityMoveTo(model, cframe, config.Movement.Speed)    
-                task.spawn(entity.RunCallback, entity, "OnReachNode", roomNodes[i])    
-            end    
-        end    
-    end    
-        
-    local _, updatedToEnd = GetPathfindNodesBlitz(config)    
-    for _, n in next, updatedToEnd do    
-        local cframe = n.CFrame + Vector3.new(0, 3 + config.Entity.HeightOffset, 0)    
-        EntityMoveTo(model, cframe, config.Movement.Speed)    
-        task.spawn(entity.RunCallback, entity, "OnReachNode", n)    
-    end    
-end    
-
--- Despawning
-
-while entity:IsAlive() and state.chasing do
-CWait(0.1)
-end
-
-if entity:IsAlive() and not state.hit and not model:GetAttribute("Despawning") then
-model:SetAttribute("Despawning", true)
-task.spawn(entity.RunCallback, entity, "OnDespawning")
-EntityMoveTo(model, model:GetPivot() - Vector3.new(0, 300, 0), config.Movement.Speed)
-entity:Despawn()
-end
-end)
-end
-
-if not getgenv()._internal_vynixu_entity_spawner then
-getgenv()._internal_vynixu_entity_spawner = true
-
-local function GetAmbient(room: Model): Color3
-return
-room:GetAttribute("AmbientOriginal") :: Color3
-or room:GetAttribute("Ambient") :: Color3
-or Color3.fromRGB(67, 51, 56)
-end
-
-for _, room in next, CurrentRooms:GetChildren() do
-Storage.Ambient[room] = GetAmbient(room)
-end
-
-CurrentRooms.ChildAdded:Connect(function(room: Model)
-Storage.Ambient[room] = GetAmbient(room)
-end)
-
-workspace.DescendantRemoving:Connect(function(instance: Instance)
-if instance.Name == "PathfindNodes" then
-local latestRoom = GetCurrentRoom(true)
-if latestRoom then
-instance:Clone().Parent = latestRoom
-end
-end
-end)
-
-end
-
-Module.Clear = function(self)
-for _, entity in next, self.ActiveEntities do
-entity:Despawn()
-end
-end
-
-Module.Unload = function(self)
-self:Clear()
-for i, v in self.Connections do
-v:Disconnect()
-self.Connections[i] = nil
-end
-for i in next, self do
-self[i] = nil
-end
-end
-
-getgenv().RushSPawner = Module
-return Module
+        local cframe = n.C
