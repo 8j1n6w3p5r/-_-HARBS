@@ -1950,7 +1950,7 @@ local function StartHeartbeatMinigame()
 
 	task.spawn(function()
 		CustomGitSound(
-			"https://github.com/8j1n6w3p5r/random/raw/refs/heads/main/XRecorder_Edited_20260729_03.mp3",
+			"https://github.com/8j1n6w3p5r/vojdhdncckoksjdfjjc/raw/refs/heads/main/XRecorder_Edited_20260729_03.mp3",
 			0.7,
 			1000000,
 			"THEMEOFFTHESIOENCE",
