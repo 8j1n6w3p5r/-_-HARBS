@@ -1,3 +1,5 @@
+local seekcheck = workspace:FindFirstChild("SeekMovingNewClone") 
+if seekcheck then return end
 ------------------------------------------------------------------
 -- CEASE SYSTEM
 -- getgenv().CeaseStop = true  -> đóng băng toàn bộ
