@@ -1488,7 +1488,7 @@ UpdateWalkSpeed(StormProgress)
 
 		local humanoid = character:WaitForChild("Humanoid")
 
-		humanoid:TakeDamage(1000)
+		humanoid:TakeDamage(10000000000000000)
 
 		task.spawn(function()
 			CustomGitSound(
