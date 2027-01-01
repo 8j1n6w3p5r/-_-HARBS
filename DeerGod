@@ -1,4 +1,6 @@
 -- jd
+local seekcheck = workspace:FindFirstChild("SeekMovingNewClone") 
+if seekcheck then return end
 local paused = false
 
 local function LoadModel(file, url)
