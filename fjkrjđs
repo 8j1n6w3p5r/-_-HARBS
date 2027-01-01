@@ -1,4 +1,4 @@
--- jsjs
+
 --[[
 
 
@@ -1660,6 +1660,10 @@ do
 		ObserveChance = 0.2, ObserveSpeed = 11, WanderChance = 0.1, CircleChance = 0.07, WrongWayChance = 0.1,
 		BoostAccel = 1.6,
 		LatchSpeed = 28, LatchBreak = 9,
+		-- dẫn đường khi người chơi trốn / sau khi gây sát thương
+		HideSpeed = 34, HideGrip = 5, HideTimeout = 20,
+		PostSlamSpeed = 15, PostSlamAccel = 14, CalmGrip = 4.5, PostSlamTimeout = 30,
+		NavRepath = 8, ArriveRadius = 3,
 	}
 	for k, v in pairs(getgenv().RushMovementConfig or {}) do M[k] = v end
 	TPath.MOVE = M
@@ -1827,6 +1831,7 @@ do
 			if not opts.direct and now >= d.lossUntil then grip = math.max(grip, M.PathGrip) end
 			if dist < 10 and now >= d.recoverUntil then grip = math.max(grip, M.PathGrip) end
 			if opts.limit then cap = math.min(cap, opts.limit) end
+			if opts.grip then grip = math.min(grip, opts.grip) end
 			if d.free < math.huge and not (opts.direct and d.reckless) then
 				local wall = math.sqrt(M.CornerSpeed ^ 2 + 2 * M.Brake * math.max(d.free - 4, 0))
 				if wall < cap then cap, mode = wall, "Braking" end
@@ -1840,12 +1845,13 @@ do
 
 		-- ga / phanh / thả trôi
 		local accel = now < d.boostUntil and M.Accel * M.BoostAccel or M.Accel
+		if opts.accel then accel = opts.accel end
 		local wantAcc = math.clamp((cap - d.speed) * 3, -M.Brake, accel)
 		local fast = math.clamp(d.speed / M.MaxSpeed, 0, 1)
 		-- mỗi lần đạp phanh "bốc thăm" một lần: hỏng / yếu / trễ / bình thường
 		if wantAcc < -15 and not d.braking then
 			d.braking = true
-			local roll = math.random() / math.max(fast * d.wild, 0.05)
+			local roll = math.random() / math.max(fast * d.wild * (opts.calm and 0.35 or 1), 0.05)
 			if roll < M.BrakeFailChance then
 				d.brakeFault, d.faultUntil = "fail", now + 0.4 + math.random() * 0.7
 			elseif roll < M.BrakeFailChance + M.BrakeWeakChance then
@@ -1882,24 +1888,40 @@ do
 		d.velYaw = Wrap(d.velYaw + Wrap(d.heading - d.velYaw) * (1 - math.exp(-d.grip * dt)))
 
 		local move = Dir(d.velYaw) * d.speed * dt
+		local crash
 		if move.Magnitude > 0.001 then
 			local r = Solid(pos, move + move.Unit * M.Radius, params)
 			if r then
 				local n = Vector3.new(r.Normal.X, 0, r.Normal.Z)
 				n = n.Magnitude > 0.01 and n.Unit or -move.Unit
 				local impact = -Dir(d.velYaw):Dot(n) * d.speed
-				if opts.direct and impact >= M.SlamSpeed then
+				local hard = opts.direct and impact >= M.SlamSpeed
+				-- đâm khi mất phanh / mất lái: dội ra chạy tiếp, KHÔNG bị choáng
+				local noStun = hard and (now < d.faultUntil or now < d.lossUntil or d.reckless)
+				if hard and not noStun then
 					d.speed, d.acc, d.yawRate = 0, 0, 0
 					return r
 				end
-				-- va nhẹ: trượt dọc tường, mất bớt đà
-				local vel = Dir(d.velYaw) * d.speed
-				vel -= n * math.min(vel:Dot(n), 0)
-				d.speed = vel.Magnitude * 0.9
-				if d.speed > 0.01 then d.velYaw = Yaw(vel) end
-				move = vel * dt
+				if noStun then
+					local vel = Dir(d.velYaw) * d.speed
+					vel -= n * (2 * math.min(vel:Dot(n), 0))
+					d.speed = d.speed * 0.7
+					d.velYaw = Yaw(vel)
+					d.heading, d.intent = d.velYaw, d.velYaw
+					d.yawRate = (math.random() - 0.5) * 4
+					move = Dir(d.velYaw) * d.speed * dt
+					if now >= (d.nextCrash or 0) then d.nextCrash, crash = now + 1, r end
+				else
+					-- va nhẹ: trượt dọc tường, mất bớt đà
+					local vel = Dir(d.velYaw) * d.speed
+					vel -= n * math.min(vel:Dot(n), 0)
+					d.speed = vel.Magnitude * 0.9
+					if d.speed > 0.01 then d.velYaw = Yaw(vel) end
+					move = vel * dt
+				end
 				if move.Magnitude > 0.001 and Solid(pos, move + move.Unit * M.Radius, params) then
-					move, d.speed = Vector3.zero, 0
+					move = Vector3.zero
+					if not noStun then d.speed = 0 end
 				end
 			end
 		end
@@ -1910,7 +1932,118 @@ do
 		if not y or math.abs(y - pos.Y) > 8 then y = aim and aim.Y or pos.Y end
 		newPos = Vector3.new(newPos.X, pos.Y + math.clamp((y - pos.Y) * math.min(dt * 8, 1), -40 * dt, 40 * dt), newPos.Z)
 		model:PivotTo(CFrame.lookAt(newPos, newPos + Dir(d.heading)))
-		return nil
+		return crash, true -- crash ~= nil: có va chạm nhưng không choáng
+	end
+
+	-- ===== DẪN ĐƯỜNG: chỉ chọn ĐI ĐÂU, còn đi THẾ NÀO vẫn do TPath.Drive =====
+	function TPath.Hidden(char)
+		if not char then return false end
+		local plr = game:GetService("Players"):GetPlayerFromCharacter(char)
+		return char:GetAttribute("Hiding") == true or (plr ~= nil and plr:GetAttribute("Hiding") == true)
+	end
+
+	function TPath.StopNav(state)
+		local nav = state.nav
+		if nav and nav.conn then nav.conn:Disconnect() end
+		state.nav = nil
+	end
+
+	local function PlanNav(model, state, nav, feet, goal)
+		nav.busy = true
+		task.spawn(function()
+			local function abort() return not model.Parent or state.nav ~= nav end
+			local params = Params(model)
+			local ground = FloorAt(goal, params) or goal
+			local path = game:GetService("PathfindingService"):CreatePath({
+				AgentRadius = 2.5, AgentHeight = 6, AgentCanJump = false, WaypointSpacing = 6,
+			})
+			local ok = pcall(function() path:ComputeAsync(feet, ground) end)
+			local wps
+			if ok and path.Status == Enum.PathStatus.Success then
+				wps = path:GetWaypoints()
+			else
+				path = nil
+				local done, result = pcall(AStar, feet, goal, params, abort)
+				wps = done and result or nil
+			end
+			nav.busy, nav.nextPlan = false, os.clock() + 0.5
+			if abort() or not wps then return end
+			if nav.conn then nav.conn:Disconnect() nav.conn = nil end
+			nav.wps, nav.idx, nav.goal, nav.dirty = wps, 2, goal, false
+			if path then
+				nav.conn = path.Blocked:Connect(function(i)
+					if i >= nav.idx then nav.dirty = true end
+				end)
+			end
+		end)
+	end
+
+	-- gọi mỗi frame; true = đã tới nơi
+	function TPath.Follow(model, state, goal, dt, opts)
+		local M = TPath.MOVE
+		local pos = model:GetPivot().Position
+		if Flat(pos, goal).Magnitude <= M.ArriveRadius and math.abs(goal.Y - pos.Y) < 8 then
+			TPath.StopNav(state)
+			return true
+		end
+
+		local nav = state.nav
+		if not nav then
+			nav = {nextPlan = 0, stuck = 0, last = pos}
+			state.nav = nav
+		end
+		local d = state.drive
+		local hover = d and d.hover or 3
+
+		if not nav.busy and os.clock() >= nav.nextPlan
+			and (not nav.wps or nav.dirty or (goal - nav.goal).Magnitude > M.NavRepath) then
+			PlanNav(model, state, nav, pos - Vector3.new(0, hover, 0), goal)
+		end
+
+		-- chưa có đường: phanh chờ, tuyệt đối không đâm thẳng xuyên tường
+		local wp = nav.wps and nav.wps[nav.idx]
+		local aim = wp and wp.Position
+		local center = pos + Vector3.new(0, HALF - hover, 0)
+		local params = Params(model)
+		if nav.wps and not wp then
+			if BoxClear(center, Flat(pos, goal), params) then aim = goal else nav.wps = nil end
+		end
+		if not aim then
+			TPath.Drive(model, state, nil, dt, opts)
+			return false
+		end
+
+		local flat = Flat(pos, aim)
+		local limit = opts.speed
+		local after = wp and nav.wps[nav.idx + 1]
+		if after then
+			local b = Flat(aim, after.Position)
+			if flat.Magnitude > 0.1 and b.Magnitude > 0.1 then
+				local turn = math.acos(math.clamp(flat.Unit:Dot(b.Unit), -1, 1))
+				local corner = opts.speed + (math.min(opts.speed, M.CornerSpeed) - opts.speed) * math.clamp(turn / 1.6, 0, 1)
+				limit = math.min(limit, math.sqrt(corner ^ 2 + 2 * M.Brake * 0.5 * flat.Magnitude))
+			end
+		else
+			limit = math.min(limit, 5 + math.sqrt(2 * M.Brake * 0.3 * Flat(pos, goal).Magnitude))
+		end
+
+		TPath.Drive(model, state, aim, dt, {limit = limit, grip = opts.grip, accel = opts.accel, calm = opts.calm})
+		d = state.drive
+		local newPos = model:GetPivot().Position
+
+		if wp then
+			local near = Flat(newPos, wp.Position).Magnitude <= math.max(2.5, d.speed * 0.12)
+			local cut = after and math.abs(after.Position.Y - (newPos.Y - hover)) < 1.5
+				and BoxClear(newPos + Vector3.new(0, HALF - hover, 0), Flat(newPos, after.Position), params)
+			if near or cut then nav.idx += 1 end
+		end
+
+		nav.stuck += dt
+		if nav.stuck >= 1.2 then
+			if (newPos - nav.last).Magnitude < 1.5 then nav.dirty = true end
+			nav.stuck, nav.last = 0, newPos
+		end
+		return false
 	end
 
 	-- true = frame này đang pathfinding, false = đã thấy người chơi (để entity bay)
@@ -2032,6 +2165,10 @@ local state = states[model]
 
 local hb = model:FindFirstChild("ChaseHitbox")
 
+if state and not model:GetAttribute("Despawning") then
+	state.nodeTarget = cframe.Position
+end
+
 if not hb and state and state.chasing and not state.lerpChase then
 hb = Instance.new("Part")
 hb.Name = "ChaseHitbox"
@@ -2093,6 +2230,8 @@ if dist <= 0.1 then
 			end    
 		end    
 	end    
+
+	if state then state.nodeTarget = nil end
 
 	return    
 end    
@@ -2369,7 +2508,7 @@ end
 
 local function Eligible(id)
 	local hrp, char = RootOf(id)
-	if not hrp or char:GetAttribute("Hiding") == true then return false end
+	if not hrp or TPath.Hidden(char) then return false end
 	if id == me then return not state.hit end
 	local peer = peers[id]
 	return peer ~= nil and peer.ok and os.clock() - peer.seen < STALE
@@ -2400,6 +2539,8 @@ end, function(name, arg, id, first)
 		owner = arg
 	elseif name == "pos" and owner ~= me then
 		netPos = Sync.Unpack(arg)
+	elseif name == "hit" then
+		if not first then state.postSlam = true end
 	elseif name == "stop" then
 		netStop = Sync.Unpack(arg)
 	elseif name == "slam" and owner ~= me and not first then
@@ -2456,23 +2597,31 @@ end
 
 -- bay tới trước mặt người đang trốn; "switch" nếu có người khác để đuổi
 local function ApproachHidden()
+	local M = TPath.MOVE
+	local started = os.clock()
+	state.lerpChase, state.fly, state.tp = false, false, nil
+	model:SetAttribute("NavState", "HidingPathfinding")
+	local result = "out"
 	while entity:IsAlive() do
 		local dt = CHeartbeat()
+		if model:GetAttribute("Paused") then continue end
 		local char, _, hrp = LocalParts()
-		if not char or char:GetAttribute("Hiding") ~= true then return "out" end
-		if Nearest() then return "switch" end
+		if not char or not TPath.Hidden(char) then break end
+		if Nearest() then result = "switch" break end
 
-		local targetPos = hrp.Position + hrp.CFrame.LookVector * 5
-		local pivot = model:GetPivot()
-		local delta = targetPos - pivot.Position
-		if delta.Magnitude <= 0.15 then
-			model:PivotTo(CFrame.lookAt(targetPos, targetPos + hrp.CFrame.LookVector))
-			return "reached"
+		local goal = hrp.Position + hrp.CFrame.LookVector * 5
+		if TPath.Follow(model, state, goal, dt, {speed = M.HideSpeed, grip = M.HideGrip}) then
+			result = "reached"
+			break
 		end
-		local pos = pivot.Position + delta.Unit * math.min(35 * dt, delta.Magnitude)
-		model:PivotTo(CFrame.lookAt(pos, pos + hrp.CFrame.LookVector))
+		if os.clock() - started > M.HideTimeout then
+			result = "giveup" -- không có đường tới: bỏ cuộc chứ không xuyên tường
+			break
+		end
 	end
-	return "out"
+	TPath.StopNav(state)
+	model:SetAttribute("NavState", "NormalNodeMovement")
+	return result
 end
 
 -- true = kết thúc chase, false = tiếp tục
@@ -2481,7 +2630,8 @@ local function HideSequence(hrp)
 	SetChaseSounds(model, false)
 
 	local result = ApproachHidden()
-	state.drive = nil -- đã đứng lại ở tủ, bỏ đà cũ
+	if result == "giveup" then return true end
+	if result == "reached" then state.drive = nil end -- đã đứng lại ở tủ
 	if result ~= "reached" then
 		SetChaseSounds(model, true)
 		return false
@@ -2492,7 +2642,7 @@ local function HideSequence(hrp)
 		while entity:IsAlive() and elapsed < 3 do
 			elapsed += CHeartbeat()
 			local char = LocalPlayer.Character
-			if not char or char:GetAttribute("Hiding") ~= true or Nearest() then
+			if not char or not TPath.Hidden(char) or Nearest() then
 				SetChaseSounds(model, true)
 				return false
 			end
@@ -2592,7 +2742,14 @@ local function ChaseStep(dt, hrp)
 		if not workspace:Raycast(aim, predicted - aim, params) then aim = predicted end
 	end
 
-	if TPath.Drive(model, state, aim, dt, {direct = true}) then
+	local crash, bounced = TPath.Drive(model, state, aim, dt, {direct = true})
+	if crash and bounced then
+		-- vẫn có tiếng/rung khi tông, nhưng không dừng lại
+		slamCount += 1
+		local k = slamCount * 1000 + me % 1000
+		send("slam", k)
+		task.spawn(Slam, k)
+	elseif crash then
 		state.fly = false
 		slamCount += 1
 		local k = slamCount * 1000 + me % 1000
@@ -2626,7 +2783,7 @@ local function RunChase()
 
 		if owner == me then
 			local char, _, hrp = LocalParts()
-			local hidden = char and char:GetAttribute("Hiding") == true
+			local hidden = TPath.Hidden(char)
 			local best, bestDist = Nearest()
 
 			if not char or state.hit then
@@ -2651,6 +2808,8 @@ local function RunChase()
 						if closeTime >= 3 and not state.hit then
 							state.hit = true
 							DamagePlayer(entity)
+							state.postSlam = true
+							send("hit|" .. me, 1)
 							SetOwner(Nearest() or 0)
 						end
 					else
@@ -2695,21 +2854,45 @@ local function RunChase()
 
 	-- quay về chỗ cũ rồi đi tiếp
 	state.chasing, state.returning = false, true
+	local drive = state.drive
 	ResetMotion()
 	SetChaseSounds(model, false)
 	local back = netStop and (state.stopPos.Rotation + netStop) or state.stopPos
+	local M = TPath.MOVE
+	local navStart
 
 	while entity:IsAlive() do
 		local dt = CHeartbeat()
-		local pivot = model:GetPivot()
-		local delta = back.Position - pivot.Position
-		if delta.Magnitude <= 0.1 then
-			model:PivotTo(back)
-			break
+		if model:GetAttribute("Paused") then continue end
+
+		if state.postSlam then
+			-- đi cẩn thận tới đúng node kế tiếp của lộ trình gốc
+			if not navStart then
+				navStart, state.drive = os.clock(), drive
+				model:SetAttribute("NavState", "PostSlamPathfinding")
+			end
+			local goal = state.nodeTarget or back.Position
+			if TPath.Follow(model, state, goal, dt, {speed = M.PostSlamSpeed, accel = M.PostSlamAccel, grip = M.CalmGrip, calm = true}) then
+				break
+			end
+			if os.clock() - navStart > M.PostSlamTimeout then
+				warn("[Nav] Không tìm được đường tới node, trở lại di chuyển thường")
+				break
+			end
+		else
+			local pivot = model:GetPivot()
+			local delta = back.Position - pivot.Position
+			if delta.Magnitude <= 0.1 then
+				model:PivotTo(back)
+				break
+			end
+			model:PivotTo(pivot + delta.Unit * math.min(20 * dt, delta.Magnitude))
 		end
-		model:PivotTo(pivot + delta.Unit * math.min(20 * dt, delta.Magnitude))
 	end
 
+	TPath.StopNav(state)
+	state.postSlam, state.drive = false, nil
+	model:SetAttribute("NavState", "NormalNodeMovement")
 	state.returning = false
 end
 
