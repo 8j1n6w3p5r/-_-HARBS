@@ -1,3 +1,5 @@
+local seekcheck = workspace:FindFirstChild("SeekMovingNewClone") 
+if seekcheck then return end
 local Debris = game:GetService("Debris")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
