@@ -32,6 +32,16 @@ local function GetGitSound(GithubSnd, SoundName, parent)
 	return sound
 end
 
+local function LoadId(url, name)
+	local s = GetGitSound(url, name, nil)
+	local id = s.SoundId
+	s:Destroy()
+	return id
+end
+
+local OPEN_ID = LoadId("https://github.com/cakmay227-svg/Arctic-Mode-Scripts/raw/refs/heads/main/openCloset%20new.mp3.oga%20(1).mp3?raw=true", "vfdyiopkjhhh")
+local CLOSE_ID = LoadId("https://github.com/cakmay227-svg/Arctic-Mode-Scripts/raw/refs/heads/main/closeCloset%20new.mp3.oga.mp3?raw=true", "fgyhgggh")
+
 local RunService = game:GetService("RunService")
 
 -- Services & Variables
@@ -1175,11 +1185,7 @@ local function SetupWardrobe(wardrobe)
 					enterSound.Name = "SoundEnterClone"
 					enterSound.RollOffMaxDistance = 30
 					enterSound.Volume = 0.7
-					enterSound.SoundId = GetGitSound(
-						"https://github.com/cakmay227-svg/Arctic-Mode-Scripts/raw/refs/heads/main/openCloset%20new.mp3.oga%20(1).mp3?raw=true",
-						"vfdyiopkjhhh",
-						workspace
-					).SoundId
+					enterSound.SoundId = OPEN_ID
 					enterSound.Parent = v.Parent
 
 				elseif v.Name == "SoundExit" then
@@ -1187,11 +1193,7 @@ local function SetupWardrobe(wardrobe)
 					exitSound.Name = "SoundExitClone"
 					exitSound.RollOffMaxDistance = 30
 					exitSound.Volume = 0.7
-					exitSound.SoundId = GetGitSound(
-						"https://github.com/cakmay227-svg/Arctic-Mode-Scripts/raw/refs/heads/main/closeCloset%20new.mp3.oga.mp3?raw=true",
-						"fgyhgggh",
-						workspace
-					).SoundId
+					exitSound.SoundId = CLOSE_ID
 					exitSound.Parent = v.Parent
 				end
 			end
