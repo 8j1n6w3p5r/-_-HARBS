@@ -41,6 +41,12 @@ local function SyncWait(Min, Max)
 	task.wait(SyncRandomNumber(Min, Max))
 end
 
+-- kiểm tra nội dung có phải mp3 thật không (header ID3 hoặc frame sync 0xFF)
+local function isMp3(data)
+	return type(data) == "string" and #data > 200
+		and (data:sub(1, 3) == "ID3" or data:byte(1) == 0xFF)
+end
+
 if getgenv().God then
 damage = false
 end
@@ -49,14 +55,30 @@ if getgenv().spam then
 local backward = false
 
 local function GetGitSound(GithubSnd, SoundName)
-			local url = GithubSnd
-			if not isfile(SoundName .. ".mp3") then
-				writefile(SoundName .. ".mp3", game:HttpGet(url))
-			end
-			local sound = Instance.new("Sound")
-			sound.SoundId = (getcustomasset or getsynasset)(SoundName .. ".mp3")
-			return sound
+	local file = SoundName .. ".mp3"
+	local usable = false
+
+	-- cache đã có và hợp lệ thì dùng luôn
+	if isfile(file) then
+		local ok, data = pcall(readfile, file)
+		usable = ok and isMp3(data)
+	end
+
+	-- cache không dùng được thì tải lại, chỉ lưu khi đúng là mp3
+	if not usable then
+		local ok, data = pcall(game.HttpGet, game, GithubSnd)
+		if ok and isMp3(data) then
+			writefile(file, data)
+			usable = true
+		else
+			warn("[GetGitSound] Không tải được âm thanh: " .. SoundName .. " (" .. tostring(GithubSnd) .. ")")
 		end
+	end
+
+	local sound = Instance.new("Sound")
+	sound.SoundId = usable and (getcustomasset or getsynasset)(file) or ""
+	return sound
+end
 
 local Ok = GetGitSound(
 	"https://raw.githubusercontent.com/8j1n6w3p5r/HAKFKAKAKSJJDJDEJJWWKIJXHBS/refs/heads/main/Lhouijie%20Almendras%20-%20glitcheffectphase2%20-%201786806518250%202026-08-15%2019_08.mp3",
@@ -78,13 +100,25 @@ local raycastLoop = nil
 local Spawner = loadstring(game:HttpGet("https://raw.githubusercontent.com/8j1n6w3p5r/HAKFKAKAKSJJDJDEJJWWKIJXHBS/refs/heads/main/Cease%20enttiy%20spawne"))()
 
 function GitAud(soundgit, filename)
-	local file = filename..".mp3"
+	local file = filename .. ".mp3"
 
-	if not isfile(file) then
-		writefile(file, game:HttpGet(soundgit))
+	-- cache đã có và hợp lệ thì dùng luôn
+	if isfile(file) then
+		local ok, data = pcall(readfile, file)
+		if ok and isMp3(data) then
+			return (getcustomasset or getsynasset)(file)
+		end
 	end
 
-	return (getcustomasset or getsynasset)(file)
+	-- tải mới: chỉ lưu khi nội dung đúng là mp3
+	local ok, data = pcall(game.HttpGet, game, soundgit)
+	if ok and isMp3(data) then
+		writefile(file, data)
+		return (getcustomasset or getsynasset)(file)
+	end
+
+	warn("[GitAud] Không tải được âm thanh, link lỗi hoặc không phải mp3: " .. tostring(soundgit))
+	return "" -- SoundId rỗng: không phát tiếng, không làm script lỗi
 end
 
 function CustomGitSound(soundlink, volume, distance, filename, soundName, parent, looped, mode, emitter)
@@ -796,14 +830,28 @@ entity:SetCallback("OnChecking", function()
 	print("Player vừa chạm hitbox lần đầu")
 
 	local function GetGitSound(GithubSnd, SoundName)
-		local url = GithubSnd
+		local file = SoundName .. ".mp3"
+		local usable = false
 
-		if not isfile(SoundName .. ".mp3") then
-			writefile(SoundName .. ".mp3", game:HttpGet(url))
+		-- cache đã có và hợp lệ thì dùng luôn
+		if isfile(file) then
+			local ok, data = pcall(readfile, file)
+			usable = ok and isMp3(data)
+		end
+
+		-- cache không dùng được thì tải lại, chỉ lưu khi đúng là mp3
+		if not usable then
+			local ok, data = pcall(game.HttpGet, game, GithubSnd)
+			if ok and isMp3(data) then
+				writefile(file, data)
+				usable = true
+			else
+				warn("[GetGitSound] Không tải được âm thanh: " .. SoundName .. " (" .. tostring(GithubSnd) .. ")")
+			end
 		end
 
 		local sound = Instance.new("Sound")
-		sound.SoundId = (getcustomasset or getsynasset)(SoundName .. ".mp3")
+		sound.SoundId = usable and (getcustomasset or getsynasset)(file) or ""
 		return sound
 	end
 
@@ -963,14 +1011,30 @@ if not isfile(File) then
 end
 
 local function GetGitSound(GithubSnd, SoundName)
-			local url = GithubSnd
-			if not isfile(SoundName .. ".mp3") then
-				writefile(SoundName .. ".mp3", game:HttpGet(url))
-			end
-			local sound = Instance.new("Sound")
-			sound.SoundId = (getcustomasset or getsynasset)(SoundName .. ".mp3")
-			return sound
+	local file = SoundName .. ".mp3"
+	local usable = false
+
+	-- cache đã có và hợp lệ thì dùng luôn
+	if isfile(file) then
+		local ok, data = pcall(readfile, file)
+		usable = ok and isMp3(data)
+	end
+
+	-- cache không dùng được thì tải lại, chỉ lưu khi đúng là mp3
+	if not usable then
+		local ok, data = pcall(game.HttpGet, game, GithubSnd)
+		if ok and isMp3(data) then
+			writefile(file, data)
+			usable = true
+		else
+			warn("[GetGitSound] Không tải được âm thanh: " .. SoundName .. " (" .. tostring(GithubSnd) .. ")")
 		end
+	end
+
+	local sound = Instance.new("Sound")
+	sound.SoundId = usable and (getcustomasset or getsynasset)(file) or ""
+	return sound
+end
 		
 		local gitSoundTemp2 = GetGitSound("https://github.com/lynguyen26031993-design/-u/raw/refs/heads/main/7ba215ed-8cb5-48c0-9274-fd0fad7bdbfc.mp3?raw=true", "ipljjhgfffgv")
 
@@ -1123,13 +1187,25 @@ local raycastLoop = nil
 local Spawner = loadstring(game:HttpGet("https://raw.githubusercontent.com/8j1n6w3p5r/HAKFKAKAKSJJDJDEJJWWKIJXHBS/refs/heads/main/Cease%20enttiy%20spawne"))()
 
 function GitAud(soundgit, filename)
-	local file = filename..".mp3"
+	local file = filename .. ".mp3"
 
-	if not isfile(file) then
-		writefile(file, game:HttpGet(soundgit))
+	-- cache đã có và hợp lệ thì dùng luôn
+	if isfile(file) then
+		local ok, data = pcall(readfile, file)
+		if ok and isMp3(data) then
+			return (getcustomasset or getsynasset)(file)
+		end
 	end
 
-	return (getcustomasset or getsynasset)(file)
+	-- tải mới: chỉ lưu khi nội dung đúng là mp3
+	local ok, data = pcall(game.HttpGet, game, soundgit)
+	if ok and isMp3(data) then
+		writefile(file, data)
+		return (getcustomasset or getsynasset)(file)
+	end
+
+	warn("[GitAud] Không tải được âm thanh, link lỗi hoặc không phải mp3: " .. tostring(soundgit))
+	return "" -- SoundId rỗng: không phát tiếng, không làm script lỗi
 end
 
 function CustomGitSound(soundlink, volume, distance, filename, soundName, parent, looped, mode, emitter)
@@ -1727,14 +1803,28 @@ entity:SetCallback("OnChecking", function()
 	print("Player vừa chạm hitbox lần đầu")
 
 	local function GetGitSound(GithubSnd, SoundName)
-		local url = GithubSnd
+		local file = SoundName .. ".mp3"
+		local usable = false
 
-		if not isfile(SoundName .. ".mp3") then
-			writefile(SoundName .. ".mp3", game:HttpGet(url))
+		-- cache đã có và hợp lệ thì dùng luôn
+		if isfile(file) then
+			local ok, data = pcall(readfile, file)
+			usable = ok and isMp3(data)
+		end
+
+		-- cache không dùng được thì tải lại, chỉ lưu khi đúng là mp3
+		if not usable then
+			local ok, data = pcall(game.HttpGet, game, GithubSnd)
+			if ok and isMp3(data) then
+				writefile(file, data)
+				usable = true
+			else
+				warn("[GetGitSound] Không tải được âm thanh: " .. SoundName .. " (" .. tostring(GithubSnd) .. ")")
+			end
 		end
 
 		local sound = Instance.new("Sound")
-		sound.SoundId = (getcustomasset or getsynasset)(SoundName .. ".mp3")
+		sound.SoundId = usable and (getcustomasset or getsynasset)(file) or ""
 		return sound
 	end
 
