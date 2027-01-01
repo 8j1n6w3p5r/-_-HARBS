@@ -1,4 +1,4 @@
-
+-- jsjs
 --[[
 
 
@@ -1652,6 +1652,14 @@ do
 		ScanInterval = 0.08, ScanTime = 0.5, ScanAngle = 35, Radius = 2,
 		SlamSpeed = 30,                                         -- tông tường nhanh hơn mức này mới slam
 		LostSightDelay = 0.35,
+		-- mất ổn định
+		ReactionTime = {0.05, 0.3},                              -- phản ứng lái trễ
+		LossRate = 0.55, LossSpeed = 30, LossTime = {0.5, 1.4}, LossGrip = 1.1, LossWobble = 35,
+		RecoverTime = {0.6, 1.6}, LossCooldown = {1.5, 5},
+		BrakeFailChance = 0.22, BrakeWeakChance = 0.25, BrakeDelayChance = 0.2, BrakeFade = 0.4,
+		ObserveChance = 0.2, ObserveSpeed = 11, WanderChance = 0.1, CircleChance = 0.07, WrongWayChance = 0.1,
+		BoostAccel = 1.6,
+		LatchSpeed = 28, LatchBreak = 9,
 	}
 	for k, v in pairs(getgenv().RushMovementConfig or {}) do M[k] = v end
 	TPath.MOVE = M
@@ -1682,6 +1690,11 @@ do
 			grip = M.Grip, mode = "Cruising", seed = math.random() * 100,
 			hover = math.clamp(floor and pos.Y - floor.Y or 3, 2, 6),
 			cruiseUntil = now + Range(M.CruiseTime), nextDecision = now + Range(M.DecisionTime),
+			act = nil, actUntil = 0, boostUntil = 0, intent = yaw, nextReact = 0,
+			lossUntil = 0, recoverUntil = 0, nextLoss = now + Range(M.LossCooldown),
+			braking = false, brakeFault = nil, faultUntil = 0,
+			-- "tính khí" riêng của lần xuất hiện này
+			wild = 0.7 + math.random() * 0.7,
 			coastUntil = 0, reposUntil = 0, side = 1, nextScan = 0, free = math.huge, avoid = 0,
 		}
 	end
@@ -1703,23 +1716,58 @@ do
 			dist = flat.Magnitude
 			if dist > 0.05 then want = Yaw(flat) end
 
+			-- người lái phản ứng trễ: chỉ cập nhật hướng muốn đi theo từng nhịp ngẫu nhiên
+			if now >= d.nextReact then
+				d.nextReact = now + Range(M.ReactionTime) * (opts.direct and d.wild or 0.4)
+				d.intent = want
+			end
+			want = d.intent
+
+			-- hành động vừa xong: đôi khi lao vọt lại
+			if d.act and now >= d.actUntil then
+				if d.act == "Observing" and math.random() < 0.6 then d.boostUntil = now + 0.6 + math.random() end
+				d.act = nil
+			end
+
 			if opts.direct then
-				-- thỉnh thoảng đổi ý: thả trôi, vòng sang bên, hoặc liều không phanh
-				if now >= d.nextDecision then
-					d.nextDecision = now + Range(M.DecisionTime)
-					d.reckless = math.random() < M.RecklessChance
+				if now >= d.nextDecision and not d.act then
+					d.nextDecision = now + Range(M.DecisionTime) * (0.5 + math.random())
+					d.reckless = math.random() < M.RecklessChance * d.wild
+					d.side = math.random() < 0.5 and -1 or 1
 					local roll = math.random()
-					if roll < M.CoastChance then
+					local function Pick(chance)
+						roll -= chance
+						return roll < 0
+					end
+					if dist > 18 and Pick(M.ObserveChance) then
+						d.act, d.actUntil = "Observing", now + 0.4 + math.random()
+					elseif dist > 30 and Pick(M.WanderChance * d.wild) then
+						d.act, d.actUntil = "Wandering", now + 0.7 + math.random() * 1.1
+						d.wanderYaw = d.side * math.rad(math.random(60, 130))
+					elseif dist > 30 and Pick(M.CircleChance * d.wild) then
+						d.act, d.actUntil = "Circling", now + 0.9 + math.random() * 0.9
+					elseif dist > 18 and Pick(M.WrongWayChance * d.wild) then
+						d.act, d.actUntil = "WrongWay", now + 0.25 + math.random() * 0.5
+						d.wanderYaw = d.side * math.rad(math.random(45, 100))
+					elseif Pick(M.CoastChance) then
 						d.coastUntil = now + 0.25 + math.random() * 0.35
-					elseif roll < M.CoastChance + M.RepositionChance and dist > 35 then
-						d.side = math.random() < 0.5 and -1 or 1
+					elseif dist > 35 and Pick(M.RepositionChance) then
 						local offset = Dir(want + math.pi / 2) * d.side * M.RepositionOffset
 						if not Solid(pos, Flat(pos, aim + offset), params) then
 							d.reposUntil = now + 0.5 + math.random() * 0.6
 						end
 					end
 				end
-				if now < d.reposUntil and dist > 25 then
+
+				if d.act == "Observing" then
+					want += math.sin(now * 5 + d.seed) * math.rad(18)
+				elseif d.act == "Wandering" then
+					want += d.wanderYaw + math.noise(now * 1.5, d.seed + 3) * 1.5
+				elseif d.act == "Circling" then
+					want = d.heading + d.side * math.rad(100)
+				elseif d.act == "WrongWay" then
+					want += d.wanderYaw
+				elseif now < d.reposUntil and dist > 25 then
 					want = Yaw(Flat(pos, aim + Dir(want + math.pi / 2) * d.side * M.RepositionOffset))
 				end
 				-- đường cong lượn, tắt dần khi tới gần mục tiêu
@@ -1744,11 +1792,30 @@ do
 					if math.max(l, r) > d.free then d.avoid = l > r and a or -a end
 				end
 			end
-			want += d.avoid
+			-- mất lái: xảy ra ngẫu nhiên khi đang nhanh, nhất là lúc bẻ cua
+			if now >= d.nextLoss and d.speed > M.LossSpeed then
+				local rate = M.LossRate * d.wild * (angle > math.rad(M.CornerAngle) and 1.8 or 0.5)
+				if not opts.direct then rate *= 0.4 end
+				if math.random() < rate * dt then
+					d.lossUntil = now + Range(M.LossTime) * d.wild
+					d.recoverUntil = d.lossUntil + Range(M.RecoverTime)
+					d.nextLoss = d.recoverUntil + Range(M.LossCooldown)
+					d.act = nil
+				end
+			end
+			if now < d.lossUntil then
+				want += math.noise(now * 3, d.seed + 11) * 2 * math.rad(M.LossWobble)
+			else
+				want += d.avoid
+			end
 
 			-- chọn hành vi
 			local mode
-			if now < d.cruiseUntil and dist > 20 then mode, cap = "Cruising", M.CruiseSpeed
+			if now < d.lossUntil then mode, cap, grip = "LosingControl", M.MaxSpeed, M.LossGrip
+			elseif d.act == "Observing" then mode, cap = "Observing", M.ObserveSpeed
+			elseif d.act == "Wandering" or d.act == "Circling" then mode, cap = d.act, M.CornerSpeed
+			elseif d.act == "WrongWay" then mode, cap = d.act, M.CruiseSpeed
+			elseif now < d.cruiseUntil and dist > 20 then mode, cap = "Cruising", M.CruiseSpeed
 			elseif angle > math.rad(M.BrakeAngle) then mode, cap = "Braking", M.CornerSpeed * 0.6
 			elseif angle > math.rad(M.DriftAngle) and d.speed > M.CornerSpeed then
 				mode, cap, grip = "Drifting", M.MaxSpeed * 0.75, M.DriftGrip
@@ -1757,8 +1824,8 @@ do
 			elseif dist < M.AggressiveRange then mode, cap = "AggressiveChase", M.AggressiveSpeed
 			else mode, cap = "Acceleration", M.MaxSpeed end
 
-			if not opts.direct then grip = math.max(grip, M.PathGrip) end
-			if dist < 10 then grip = math.max(grip, M.PathGrip) end
+			if not opts.direct and now >= d.lossUntil then grip = math.max(grip, M.PathGrip) end
+			if dist < 10 and now >= d.recoverUntil then grip = math.max(grip, M.PathGrip) end
 			if opts.limit then cap = math.min(cap, opts.limit) end
 			if d.free < math.huge and not (opts.direct and d.reckless) then
 				local wall = math.sqrt(M.CornerSpeed ^ 2 + 2 * M.Brake * math.max(d.free - 4, 0))
@@ -1772,20 +1839,46 @@ do
 		model:SetAttribute("MoveMode", d.mode)
 
 		-- ga / phanh / thả trôi
-		local wantAcc = math.clamp((cap - d.speed) * 3, -M.Brake, M.Accel)
+		local accel = now < d.boostUntil and M.Accel * M.BoostAccel or M.Accel
+		local wantAcc = math.clamp((cap - d.speed) * 3, -M.Brake, accel)
+		local fast = math.clamp(d.speed / M.MaxSpeed, 0, 1)
+		-- mỗi lần đạp phanh "bốc thăm" một lần: hỏng / yếu / trễ / bình thường
+		if wantAcc < -15 and not d.braking then
+			d.braking = true
+			local roll = math.random() / math.max(fast * d.wild, 0.05)
+			if roll < M.BrakeFailChance then
+				d.brakeFault, d.faultUntil = "fail", now + 0.4 + math.random() * 0.7
+			elseif roll < M.BrakeFailChance + M.BrakeWeakChance then
+				d.brakeFault, d.faultUntil = "weak", now + 0.5 + math.random() * 0.8
+			elseif roll < M.BrakeFailChance + M.BrakeWeakChance + M.BrakeDelayChance then
+				d.brakeFault, d.faultUntil = "delay", now + 0.15 + math.random() * 0.35
+			end
+		elseif wantAcc > -5 then
+			d.braking = false
+		end
+		if wantAcc < 0 then
+			if now < d.faultUntil then
+				if d.brakeFault == "fail" then wantAcc = -M.CoastDrag
+				elseif d.brakeFault == "weak" then wantAcc *= 0.4
+				else wantAcc = 0 end
+			end
+			wantAcc *= 1 - M.BrakeFade * fast -- càng nhanh phanh càng kém
+		end
 		if aim and now < d.coastUntil then wantAcc = -M.CoastDrag end
 		d.acc += (wantAcc - d.acc) * (1 - math.exp(-M.Jerk * dt))
 		d.speed = math.max(d.speed + d.acc * dt, 0)
 
 		-- xoay thân có giảm chấn (hơi vượt lố rồi sửa lại)
 		local maxTurn = M.TurnSlow + (M.TurnFast - M.TurnSlow) * math.clamp(d.speed / M.MaxSpeed, 0, 1)
+		local damping = M.TurnDamping
+		if now < d.lossUntil then maxTurn, damping = maxTurn * 0.45, damping * 0.5 end
 		local err = Wrap(want - d.heading)
-		d.yawRate += (err * M.TurnStiffness - d.yawRate * M.TurnDamping) * dt
+		d.yawRate += (err * M.TurnStiffness - d.yawRate * damping) * dt
 		d.yawRate = math.clamp(d.yawRate, -maxTurn, maxTurn)
 		d.heading = Wrap(d.heading + d.yawRate * dt)
 
 		-- hướng đi thật trễ sau hướng mặt => trượt/drift
-		d.grip += (grip - d.grip) * (1 - math.exp(-8 * dt))
+		d.grip += (grip - d.grip) * (1 - math.exp(-(now < d.recoverUntil and grip > d.grip and 1.5 or 8) * dt))
 		d.velYaw = Wrap(d.velYaw + Wrap(d.heading - d.velYaw) * (1 - math.exp(-d.grip * dt)))
 
 		local move = Dir(d.velYaw) * d.speed * dt
