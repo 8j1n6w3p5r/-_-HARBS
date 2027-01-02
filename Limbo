@@ -8,6 +8,28 @@ local CameraShaker = require(
 	ReplicatedStorage:WaitForChild("CameraShaker")
 )
 
+-- chặn chạy 2 bản Limbo cùng lúc
+local ENV = (getgenv and getgenv()) or _G
+if ENV.LimboRunning then return end
+ENV.LimboRunning = true
+
+local RenderConnection
+local RoomHasWindow = setmetatable({}, { __mode = "k" })
+local SkyboxCache = setmetatable({}, { __mode = "k" })
+
+local function GetSkyboxes(window)
+	local list = SkyboxCache[window]
+	if list then return list end
+	list = {}
+	for _, obj in ipairs(window:GetDescendants()) do
+		if obj:IsA("BasePart") and obj.Name == "Skybox" then
+			list[#list + 1] = obj
+		end
+	end
+	if #list > 0 then SkyboxCache[window] = list end
+	return list
+end
+
 local WalkSpeedControl = true
 
 local Lighting = game:GetService("Lighting")
@@ -68,26 +90,101 @@ local function isOgg(data)
 	return type(data) == "string" and #data > 200 and data:sub(1, 4) == "OggS"
 end
 
-local function GitAud(soundgit, filename)
+local SERVER = "https://hc-sync.onrender.com"
+local HttpService = game:GetService("HttpService")
+
+local ASSET_VERSION = 1 -- tăng khi đổi audio (cùng lúc với v trên server)
+local MARKER = "limbo_assets.json"
+local Verified = {}
+pcall(function()
+	if isfile(MARKER) then
+		local data = HttpService:JSONDecode(readfile(MARKER))
+		if type(data) == "table" and data.v == ASSET_VERSION then
+			Verified = data.files or {}
+		end
+	end
+end)
+
+local Loaded, Loading = {}, {}
+
+local function MarkVerified(file)
+	Verified[file] = true
+	pcall(writefile, MARKER, HttpService:JSONEncode({ v = ASSET_VERSION, files = Verified }))
+end
+
+local function FetchAudio(url)
+	local ok, data = pcall(game.HttpGet, game, url)
+	if ok and isMp3(data) then return data end
+	return nil
+end
+
+local function LoadAudio(soundgit, filename, asset)
 	local file = filename .. ".mp3"
 
-	-- cache đã có và hợp lệ thì dùng luôn
-	if isfile(file) then
+	-- đã kiểm tra từ lần trước: không đọc lại file, không gọi mạng
+	if Verified[file] and isfile(file) then
+		return (getcustomasset or getsynasset)(file)
+	end
+
+	-- file cũ chưa đánh dấu (chỉ nhận khi đang ở bản audio đầu tiên)
+	if ASSET_VERSION == 1 and isfile(file) then
 		local ok, data = pcall(readfile, file)
 		if ok and isMp3(data) then
+			MarkVerified(file)
 			return (getcustomasset or getsynasset)(file)
 		end
 	end
 
-	-- tải mới: chỉ lưu khi nội dung đúng là mp3
-	local ok, data = pcall(game.HttpGet, game, soundgit)
-	if ok and isMp3(data) then
+	-- server trước, GitHub dự phòng
+	local data = (asset and FetchAudio(SERVER .. "/m/asset/" .. asset)) or FetchAudio(soundgit)
+	if data then
 		writefile(file, data)
+		MarkVerified(file)
 		return (getcustomasset or getsynasset)(file)
 	end
 
-	warn("[GitAud] Không tải được âm thanh, link lỗi hoặc không phải mp3: " .. tostring(soundgit))
-	return "" -- SoundId rỗng: không phát tiếng, không làm script lỗi
+	warn("[GitAud] Không tải được âm thanh: " .. tostring(soundgit))
+	return ""
+end
+
+local function GitAud(soundgit, filename, asset)
+	while Loading[filename] do task.wait() end
+	if Loaded[filename] then return Loaded[filename] end
+
+	Loading[filename] = true
+	local ok, id = pcall(LoadAudio, soundgit, filename, asset)
+	Loading[filename] = nil
+
+	if not ok then
+		warn("[GitAud] " .. tostring(id))
+		return ""
+	end
+	if id ~= "" then Loaded[filename] = id end
+	return id
+end
+
+local RAW1 = "https://github.com/8j1n6w3p5r/random/raw/refs/heads/main/"
+local RAW2 = "https://github.com/lynguyen26031993-design/-u/raw/refs/heads/main/"
+local STORM_URL = RAW1 .. "limbo%20ambience%20riser%202.mp3%20(1).mp3?raw=true"
+local THEME_URL = RAW1 .. "limbo%20ambience%20storm%205.mp3%20(1).mp3?raw=true"
+local BOOM_URL = RAW2 .. "RBX5AE5DD518C784E99ADDB726A77ACB606.mp3.mp3?raw=true"
+local DEATH_URL = RAW2 .. "Oblivion_Death.mp3?raw=true"
+
+-- tải song song; chỉ chờ 3 file cần ngay
+do
+	local pending = 3
+	for _, a in ipairs({
+		{ STORM_URL, "STORMTISER", "limbo_storm" },
+		{ THEME_URL, "jxjjxjjdoa", "limbo_theme" },
+		{ BOOM_URL, "BlaBoom", "limbo_boom" },
+	}) do
+		task.spawn(function()
+			GitAud(a[1], a[2], a[3])
+			pending -= 1
+		end)
+	end
+	task.spawn(GitAud, DEATH_URL, "klakx", "limbo_death")
+	while pending > 0 do task.wait() end
 end
 
 local function GetGitSound(GithubSnd, SoundName)
@@ -120,6 +217,7 @@ end
 function CustomGitSound(soundlink, volume, distance, filename, soundName, parent, looped, mode, emitter)
 	local sound = Instance.new("Sound")
 
+	if filename == "kvosok" then filename = "BlaBoom" end
 	sound.SoundId = GitAud(soundlink, filename)
 	sound.Parent = parent or workspace
 
@@ -493,9 +591,9 @@ local function CanBlaBoomPlay()
 		return false
 	end
 
-	local HasWindow = false
+	local HasWindow = RoomHasWindow[room] or false
 
-	for _, obj in ipairs(room:GetDescendants()) do
+	for _, obj in ipairs(HasWindow and {} or room:GetDescendants()) do
 		if obj:IsA("Model") then
 			if obj.Name == "Windows"
 				or obj.Name == "Window"
@@ -586,17 +684,20 @@ if not theme.IsLoaded then
 	theme.Loaded:Wait()
 end
 
-local SERVER = "https://hc-sync.onrender.com"
-local HttpService = game:GetService("HttpService")
-
 local function GetSeed()
 	local url = SERVER .. "/m/sync?key=limbo&room=" .. HttpService:UrlEncode(game.JobId)
 		.. "&by=" .. LocalPlayer.UserId
 	for _ = 1, 3 do
-		local ok, data = pcall(function()
-			return HttpService:JSONDecode(game:HttpGet(url))
+		local done, ok, data = false, false, nil
+		task.spawn(function()
+			ok, data = pcall(function()
+				return HttpService:JSONDecode(game:HttpGet(url))
+			end)
+			done = true
 		end)
-		if ok and data.seed then return data.seed end
+		local deadline = os.clock() + 10 -- không treo vô hạn khi server ngủ
+		while not done and os.clock() < deadline do task.wait() end
+		if ok and type(data) == "table" and data.seed then return data.seed end
 		task.wait(1)
 	end
 	warn("[Limbo] Không sync được, chạy riêng")
@@ -664,6 +765,12 @@ end
 end
 
 	Shutdown = true
+	ENV.LimboRunning = false
+
+	if RenderConnection then
+		RenderConnection:Disconnect()
+		RenderConnection = nil
+	end
 
 	Flickering = false
 	StopRequested = true
@@ -901,10 +1008,14 @@ end)
 local SkyBoxOriginalColors = {}
 
 local function FlashWindowSkyBoxes()
+	for i = #WindowModels, 1, -1 do
+		if not WindowModels[i].Parent then table.remove(WindowModels, i) end
+	end
+
 	for _, window in ipairs(WindowModels) do
 		if window and window.Parent then
-			for _, obj in ipairs(window:GetDescendants()) do
-				if obj:IsA("BasePart") and obj.Name == "Skybox" then
+			for _, obj in ipairs(GetSkyboxes(window)) do
+				if obj.Parent then
 					if not SkyBoxOriginalColors[obj] then
 						SkyBoxOriginalColors[obj] = obj.Color
 					end
@@ -932,7 +1043,7 @@ local function FlashWindowSkyBoxes()
 end
 
 task.spawn(function()
-	while true do
+	while not Shutdown do
 		if not Flickering then
 			task.wait()
 			continue
@@ -1181,6 +1292,7 @@ LightOriginalColors[clone] = clone.Color
 	end
 
 	if HasWindow then
+		RoomHasWindow[room] = true
 		local floor = room:FindFirstChild("Parts")
 			and room.Parts:FindFirstChild("Floor")
 
@@ -1200,6 +1312,14 @@ LightOriginalColors[clone] = clone.Color
 			sound.Parent = StormPart
 
 			table.insert(StormParts, StormPart)
+
+			room.AncestryChanged:Connect(function()
+				if not room:IsDescendantOf(workspace) then
+					StormPart:Destroy()
+					local i = table.find(StormParts, StormPart)
+					if i then table.remove(StormParts, i) end
+				end
+			end)
 		end
 	end
 end
@@ -1245,8 +1365,8 @@ task.spawn(function()
 
 		for _, window in ipairs(WindowModels) do
 			if window and window.Parent then
-				for _, obj in ipairs(window:GetDescendants()) do
-					if obj:IsA("BasePart") and obj.Name == "Skybox" then
+				for _, obj in ipairs(GetSkyboxes(window)) do
+					if obj.Parent then
 						local original = SkyBoxOriginalColors[obj]
 
 						if original then
@@ -1270,6 +1390,20 @@ task.spawn(function()
 		end
 	end
 end)
+
+local Module_Events
+local function FlickerRooms()
+	if Shutdown then return end
+	local ok, err = pcall(function()
+		Module_Events = Module_Events or require(ReplicatedStorage.ModulesClient.Module_Events)
+		for _, room in ipairs(rooms:GetChildren()) do
+			if room:IsA("Model") then
+				task.spawn(Module_Events.flicker, room, 1)
+			end
+		end
+	end)
+	if not ok then warn("[Limbo] flicker: " .. tostring(err)) end
+end
 
 task.spawn(function()
 	local t = 0
@@ -1298,6 +1432,10 @@ task.spawn(function()
 					NeonRng:NextInteger(0, 10) / 100
 				})
 			end
+		end
+
+		if #chosen > 0 then
+			task.delay(chosen[1][2], FlickerRooms)
 		end
 
 		for _, item in ipairs(chosen) do
@@ -1341,21 +1479,6 @@ task.spawn(function()
 						end
 					end
 					
-					local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local CurrentRooms = workspace:WaitForChild("CurrentRooms")
-local Module_Events = require(
-	ReplicatedStorage.ModulesClient.Module_Events
-)
-
-local FlickeredRooms = {}
-
-for _, room in ipairs(CurrentRooms:GetChildren()) do
-	if room:IsA("Model") and not FlickeredRooms[room] then
-		FlickeredRooms[room] = true
-		Module_Events.flicker(room, 1)
-	end
-end
-
 					task.wait(1.3)
 
 					if not Shutdown and part.Parent then
@@ -1416,7 +1539,9 @@ local function UpdateWalkSpeed(progress)
 	end
 end
 
-RunService.RenderStepped:Connect(function(dt)
+local LastEffect, LastBar
+
+RenderConnection = RunService.RenderStepped:Connect(function(dt)
 	local char = LocalPlayer.Character
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
 
@@ -1473,7 +1598,10 @@ end
 
 local effectValue = math.clamp(StormProgress / 100, 0, 1)
 
-UpdateEffect(effectValue)
+if effectValue ~= LastEffect then
+	LastEffect = effectValue
+	UpdateEffect(effectValue)
+end
 UpdateWalkSpeed(StormProgress)
 
 	if not BarDestroyed and StormProgress >= MaxBar then
@@ -1532,7 +1660,10 @@ UpdateWalkSpeed(StormProgress)
 		return
 	end
 
-	TweenBarPercent(StormProgress, 0.1)
+	if StormProgress ~= LastBar then
+		LastBar = StormProgress
+		TweenBarPercent(StormProgress, 0.1)
+	end
 
 	local target = 0
 
