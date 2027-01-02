@@ -1,7 +1,7 @@
 ---====== Load spawner ======---
 local seekcheck = workspace:FindFirstChild("SeekMovingNewClone") 
 if seekcheck then return end
-local Spawner = loadstring(game:HttpGet("https://raw.githubusercontent.com/8j1n6w3p5r/-_-HARBS/refs/heads/main/RushSpawner_Chaos_HPA%20(1).txt"))()
+local Spawner = loadstring(game:HttpGet("https://raw.githubusercontent.com/8j1n6w3p5r/-_-HARBS/refs/heads/main/RushSpawner_Chaos_HPA_v3.txt"))()
 
 ---====== Create entity ======---
 
